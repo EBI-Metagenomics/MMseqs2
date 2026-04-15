@@ -5,12 +5,12 @@
 #include "Debug.h"
 #include "DBReader.h"
 #include "DBWriter.h"
+#include "IndexReader.h"
 #include "QueryMatcher.h"
 #include "CovSeqidQscPercMinDiag.lib.h"
 #include "CovSeqidQscPercMinDiagTargetCov.lib.h"
 #include "QueryMatcher.h"
 #include "NucleotideMatrix.h"
-#include "IndexReader.h"
 #include "FastSort.h"
 
 #ifdef OPENMP
@@ -44,28 +44,37 @@ float parsePrecisionLib(const std::string &scoreFile, double targetSeqid, double
 
 int doRescorediagonal(Parameters &par,
                       DBWriter &resultWriter,
-                      DBReader<unsigned int> &resultReader,
+                      DBReader<size_t> &resultReader,
               const size_t dbFrom, const size_t dbSize) {
 
 
-    IndexReader * qDbrIdx = NULL;
-    DBReader<unsigned int> * qdbr = NULL;
-    DBReader<unsigned int> * tdbr = NULL;
-    bool touch = (par.preloadMode != Parameters::PRELOAD_MODE_MMAP);
-    IndexReader * tDbrIdx = new IndexReader(par.db2, par.threads, IndexReader::SEQUENCES,   (touch) ? (IndexReader::PRELOAD_INDEX | IndexReader::PRELOAD_DATA) : 0 );
+    DBReader<size_t> * qdbr = NULL;
+    DBReader<size_t> * tdbr = NULL;
+    IndexReader *qdbrIdx = NULL;
+    IndexReader *tdbrIdx = NULL;
+    if (Parameters::isEqualDbtype(FileUtil::parseDbType(par.db2.c_str()), Parameters::DBTYPE_INDEX_DB)) {
+        tdbrIdx = new IndexReader(par.db2, par.threads, IndexReader::SEQUENCES, 0,
+                                  DBReader<unsigned int>::USE_INDEX | DBReader<unsigned int>::USE_DATA);
+    } else {
+        tdbr = new DBReader<size_t>(par.db2.c_str(), par.db2Index.c_str(), par.threads, DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+        tdbr->open(DBReader<size_t>::NOSORT);
+    }
     int querySeqType = 0;
-    tdbr = tDbrIdx->sequenceReader;
-    int targetSeqType = tDbrIdx->getDbtype();
+    int targetSeqType = (tdbr != NULL) ? tdbr->getDbtype() : tdbrIdx->sequenceReader->getDbtype();
     bool sameQTDB = (par.db2.compare(par.db1) == 0);
     if (sameQTDB == true) {
-        qDbrIdx = tDbrIdx;
         qdbr = tdbr;
+        qdbrIdx = tdbrIdx;
         querySeqType = targetSeqType;
     } else {
-        // open the sequence, prefiltering and output databases
-        qDbrIdx = new IndexReader(par.db1, par.threads,  IndexReader::SEQUENCES, (touch) ? IndexReader::PRELOAD_INDEX : 0);
-        qdbr = qDbrIdx->sequenceReader;
-        querySeqType = qdbr->getDbtype();
+        if (Parameters::isEqualDbtype(FileUtil::parseDbType(par.db1.c_str()), Parameters::DBTYPE_INDEX_DB)) {
+            qdbrIdx = new IndexReader(par.db1, par.threads, IndexReader::SEQUENCES, 0,
+                                      DBReader<unsigned int>::USE_INDEX | DBReader<unsigned int>::USE_DATA);
+        } else {
+            qdbr = new DBReader<size_t>(par.db1.c_str(), par.db1Index.c_str(), par.threads, DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+            qdbr->open(DBReader<size_t>::NOSORT);
+        }
+        querySeqType = (qdbr != NULL) ? qdbr->getDbtype() : qdbrIdx->sequenceReader->getDbtype();
     }
     if (par.wrappedScoring)
     {
@@ -76,7 +85,7 @@ int doRescorediagonal(Parameters &par,
     }
 
 
-    if(resultReader.isSortedByOffset() && qdbr->isSortedByOffset()){
+    if (qdbr != NULL && resultReader.isSortedByOffset() && qdbr->isSortedByOffset()) {
         qdbr->setSequentialAdvice();
     }
 
@@ -104,7 +113,27 @@ int doRescorediagonal(Parameters &par,
         scorePerColThr = parsePrecisionLib(libraryString, par.seqIdThr, par.covThr, 0.99);
     }
     bool reversePrefilterResult = (Parameters::isEqualDbtype(resultReader.getDbtype(), Parameters::DBTYPE_PREFILTER_REV_RES));
-    EvalueComputation evaluer(tdbr->getAminoAcidDBSize(), subMat);
+    const size_t targetAminoAcidDBSize = (tdbr != NULL) ? tdbr->getAminoAcidDBSize() : tdbrIdx->sequenceReader->getAminoAcidDBSize();
+    EvalueComputation evaluer(targetAminoAcidDBSize, subMat);
+
+    auto getQueryId = [&](size_t dbKey) -> size_t {
+        return (qdbr != NULL) ? qdbr->getId(dbKey) : qdbrIdx->sequenceReader->getId(static_cast<unsigned int>(dbKey));
+    };
+    auto getTargetId = [&](size_t dbKey) -> size_t {
+        return (tdbr != NULL) ? tdbr->getId(dbKey) : tdbrIdx->sequenceReader->getId(static_cast<unsigned int>(dbKey));
+    };
+    auto getQueryData = [&](size_t id, unsigned int thread_idx) -> char * {
+        return (qdbr != NULL) ? qdbr->getData(id, thread_idx) : qdbrIdx->sequenceReader->getData(id, thread_idx);
+    };
+    auto getTargetData = [&](size_t id, unsigned int thread_idx) -> char * {
+        return (tdbr != NULL) ? tdbr->getData(id, thread_idx) : tdbrIdx->sequenceReader->getData(id, thread_idx);
+    };
+    auto getQuerySeqLen = [&](size_t id) -> size_t {
+        return (qdbr != NULL) ? qdbr->getSeqLen(id) : qdbrIdx->sequenceReader->getSeqLen(id);
+    };
+    auto getTargetSeqLen = [&](size_t id) -> size_t {
+        return (tdbr != NULL) ? tdbr->getSeqLen(id) : tdbrIdx->sequenceReader->getSeqLen(id);
+    };
 
     size_t totalMemory = Util::getTotalSystemMemory();
     size_t flushSize = 100000000;
@@ -147,16 +176,19 @@ int doRescorediagonal(Parameters &par,
                 progress.updateProgress();
 
                 char *data = resultReader.getData(id, thread_idx);
-                size_t queryKey = resultReader.getDbKey(id);
+                    size_t queryKey = resultReader.getDbKey(id);
 
                 char *querySeq = NULL;
                 std::string queryToWrap; // needed only for wrapped end-start scoring
-                unsigned int queryId = UINT_MAX;
+                size_t queryId = SIZE_MAX;
                 int queryLen = -1, origQueryLen = -1;
                 if(*data !=  '\0'){
-                    queryId = qdbr->getId(queryKey);
-                    querySeq = qdbr->getData(queryId, thread_idx);
-                    queryLen = static_cast<int>(qdbr->getSeqLen(queryId));
+                    queryId = getQueryId(queryKey);
+                    if (queryId == SIZE_MAX) {
+                        continue;
+                    }
+                    querySeq = getQueryData(queryId, thread_idx);
+                    queryLen = static_cast<int>(getQuerySeqLen(queryId));
                     origQueryLen = queryLen;
 
                     if (par.wrappedScoring){
@@ -177,7 +209,7 @@ int doRescorediagonal(Parameters &par,
                             queryRevSeq[(queryLen - 1) - pos] = subMat->num2aa[nuclMatrix->reverseResidue(res)];
                         }
                     }
-                    if (sameQTDB && qdbr->isCompressed()) {
+                    if (sameQTDB && qdbr != NULL && qdbr->isCompressed()) {
                         queryBuffer.clear();
                         queryBuffer.append(querySeq, queryLen);
                         querySeq = (char *) queryBuffer.c_str();
@@ -201,10 +233,13 @@ int doRescorediagonal(Parameters &par,
                         }
                     }
 
-                    unsigned int targetId = tdbr->getId(results[entryIdx].seqId);
+                    size_t targetId = getTargetId(results[entryIdx].seqId);
+                    if (targetId == SIZE_MAX) {
+                        continue;
+                    }
                     const bool isIdentity = (queryId == targetId && (par.includeIdentity || sameQTDB)) ? true : false;
-                    char *targetSeq = tdbr->getData(targetId, thread_idx);
-                    int dbLen = static_cast<int>(tdbr->getSeqLen(targetId));
+                    char *targetSeq = getTargetData(targetId, thread_idx);
+                    int dbLen = static_cast<int>(getTargetSeqLen(targetId));
 
                     float queryLength = static_cast<float>(origQueryLen);
                     float targetLength = static_cast<float>(dbLen);
@@ -369,14 +404,19 @@ int doRescorediagonal(Parameters &par,
         resultReader.remapData();
     }
 
-
-    if (tDbrIdx != NULL) {
-        delete tDbrIdx;
+    if (tdbr != NULL) {
+        tdbr->close();
+        delete tdbr;
+    } else {
+        delete tdbrIdx;
     }
 
     if (sameQTDB == false) {
-        if(qDbrIdx != NULL){
-            delete qDbrIdx;
+        if (qdbr != NULL) {
+            qdbr->close();
+            delete qdbr;
+        } else {
+            delete qdbrIdx;
         }
     }
 
@@ -391,8 +431,8 @@ int rescorediagonal(int argc, const char **argv, const Command &command) {
     Parameters &par = Parameters::getInstance();
     par.parseParameters(argc, argv, command, true, 0, 0);
 
-    DBReader<unsigned int> resultReader(par.db3.c_str(), par.db3Index.c_str(), par.threads, DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
-    resultReader.open(DBReader<unsigned int>::LINEAR_ACCCESS);
+    DBReader<size_t> resultReader(par.db3.c_str(), par.db3Index.c_str(), par.threads, DBReader<size_t>::USE_INDEX|DBReader<size_t>::USE_DATA);
+    resultReader.open(DBReader<size_t>::LINEAR_ACCCESS);
     int dbtype = resultReader.getDbtype(); // this is DBTYPE_PREFILTER_RES || DBTYPE_PREFILTER_REV_RES
     if(par.rescoreMode == Parameters::RESCORE_MODE_ALIGNMENT ||
        par.rescoreMode == Parameters::RESCORE_MODE_END_TO_END_ALIGNMENT ||
@@ -432,5 +472,3 @@ int rescorediagonal(int argc, const char **argv, const Command &command) {
     resultReader.close();
     return status;
 }
-
-

@@ -17,8 +17,8 @@
 
 #define LEN(x, y) (x[y+1] - x[y])
 
-void AlignmentSymmetry::readInData(DBReader<unsigned int>*alnDbr, DBReader<unsigned int>*seqDbr,
-                                   unsigned int **elementLookupTable, unsigned short **elementScoreTable,
+void AlignmentSymmetry::readInData(DBReader<size_t>*alnDbr, DBReader<size_t>*seqDbr,
+                                   size_t **elementLookupTable, unsigned short **elementScoreTable,
                                    int scoretype, size_t *offsets) {
     const int alnType = alnDbr->getDbtype();
     const size_t dbSize = seqDbr->getSize();
@@ -39,10 +39,10 @@ void AlignmentSymmetry::readInData(DBReader<unsigned int>*alnDbr, DBReader<unsig
                 progress.updateProgress();
                 // seqDbr is descending sorted by length
                 // the assumption is that clustering is B -> B (not A -> B)
-                const unsigned int clusterId = seqDbr->getDbKey(i);
+                const size_t clusterId = seqDbr->getDbKey(i);
                 char *data = alnDbr->getDataByDBKey(clusterId, thread_idx);
 
-                if (*data == '\0') { // check if file contains entry
+                if (data == NULL || *data == '\0') { // missing or empty rows represent singleton clusters
                     elementLookupTable[i][0] = seqDbr->getId(clusterId);
                     if (elementScoreTable != NULL) {
                         if (Parameters::isEqualDbtype(alnType, Parameters::DBTYPE_ALIGNMENT_RES)) {
@@ -66,27 +66,22 @@ void AlignmentSymmetry::readInData(DBReader<unsigned int>*alnDbr, DBReader<unsig
                 size_t setSize = LEN(offsets, i);
                 size_t writePos = 0;
                 while (*data != '\0') {
-                    if (writePos >= setSize) {
-                        Debug(Debug::ERROR) << "Set " << i
-                                            << " has more elements than allocated (" << setSize
-                                            << ")!\n";
-                        continue;
-                    }
                     char similarity[255 + 1];
                     char dbKey[255 + 1];
                     Util::parseKey(data, dbKey);
-                    const unsigned int key = (unsigned int) strtoul(dbKey, NULL, 10);
+                    const size_t key = strtoull(dbKey, NULL, 10);
                     const size_t currElement = seqDbr->getId(key);
+                    unsigned short currScore = 0;
                     if (elementScoreTable != NULL) {
                         if (Parameters::isEqualDbtype(alnType,Parameters::DBTYPE_ALIGNMENT_RES)) {
                             if (scoretype == Parameters::APC_ALIGNMENTSCORE) {
                                 //column 1 = alignment score
                                 Util::parseByColumnNumber(data, similarity, 1);
-                                elementScoreTable[i][writePos] = (unsigned short) (atof(similarity));
+                                currScore = (unsigned short) (atof(similarity));
                             } else {
                                 //column 2 = sequence identity [0-1]
                                 Util::parseByColumnNumber(data, similarity, 2);
-                                elementScoreTable[i][writePos] = (unsigned short) (atof(similarity) * 1000.0f);
+                                currScore = (unsigned short) (atof(similarity) * 1000.0f);
                             }
                         }
                         else if (Parameters::isEqualDbtype(alnType, Parameters::DBTYPE_PREFILTER_RES) ||
@@ -94,10 +89,10 @@ void AlignmentSymmetry::readInData(DBReader<unsigned int>*alnDbr, DBReader<unsig
                             //column 1 = alignment score or sequence identity [0-100]
                             Util::parseByColumnNumber(data, similarity, 1);
                             short sim = atoi(similarity);
-                            elementScoreTable[i][writePos] = (unsigned short) (sim >0 ? sim : -sim);
+                            currScore = (unsigned short) (sim >0 ? sim : -sim);
                         }
                         else if (Parameters::isEqualDbtype(alnType, Parameters::DBTYPE_CLUSTER_RES)) {
-                            elementScoreTable[i][writePos] = (unsigned short) (USHRT_MAX);
+                            currScore = (unsigned short) (USHRT_MAX);
                         }
                         else {
                             Debug(Debug::ERROR) << "Alignment format is not supported!\n";
@@ -105,14 +100,46 @@ void AlignmentSymmetry::readInData(DBReader<unsigned int>*alnDbr, DBReader<unsig
                         }
 
                     }
-                    if (currElement == UINT_MAX || currElement > seqDbr->getSize()) {
+                    if (currElement == SIZE_MAX || currElement > seqDbr->getSize()) {
                         Debug(Debug::ERROR) << "Element " << dbKey
                                             << " contained in some alignment list, but not contained in the sequence database!\n";
                         EXIT(EXIT_FAILURE);
                     }
+                    bool duplicateElement = false;
+                    for (size_t pos = 0; pos < writePos; pos++) {
+                        if (elementLookupTable[i][pos] != currElement) {
+                            continue;
+                        }
+                        if (elementScoreTable != NULL) {
+                            elementScoreTable[i][pos] = std::max(elementScoreTable[i][pos], currScore);
+                        }
+                        duplicateElement = true;
+                        break;
+                    }
+                    if (duplicateElement) {
+                        data = Util::skipLine(data);
+                        continue;
+                    }
+                    if (writePos >= setSize) {
+                        Debug(Debug::ERROR) << "Set " << i
+                                            << " has more elements than allocated (" << setSize
+                                            << ")!\n";
+                        data = Util::skipLine(data);
+                        continue;
+                    }
                     elementLookupTable[i][writePos] = currElement;
+                    if (elementScoreTable != NULL) {
+                        elementScoreTable[i][writePos] = currScore;
+                    }
                     writePos++;
                     data = Util::skipLine(data);
+                }
+                while (writePos < setSize) {
+                    elementLookupTable[i][writePos] = SIZE_MAX;
+                    if (elementScoreTable != NULL) {
+                        elementScoreTable[i][writePos] = 0;
+                    }
+                    writePos++;
                 }
             }
         }
@@ -120,11 +147,11 @@ void AlignmentSymmetry::readInData(DBReader<unsigned int>*alnDbr, DBReader<unsig
     }
 }
 
-size_t AlignmentSymmetry::findMissingLinks(unsigned int ** elementLookupTable, size_t * offsetTable, size_t dbSize, int threads) {
+size_t AlignmentSymmetry::findMissingLinks(size_t ** elementLookupTable, size_t * offsetTable, size_t dbSize, int threads) {
     // init memory for parallel merge
-    unsigned int * tmpSize = new(std::nothrow) unsigned int[threads * dbSize];
+    size_t * tmpSize = new(std::nothrow) size_t[threads * dbSize];
     Util::checkAllocation(tmpSize, "Can not allocate memory in findMissingLinks");
-    memset(tmpSize, 0, static_cast<size_t>(threads) * dbSize * sizeof(unsigned int));
+    memset(tmpSize, 0, static_cast<size_t>(threads) * dbSize * sizeof(size_t));
 #pragma omp parallel
     {
         unsigned int thread_idx = 0;
@@ -135,8 +162,8 @@ size_t AlignmentSymmetry::findMissingLinks(unsigned int ** elementLookupTable, s
         for (size_t setId = 0; setId < dbSize; setId++) {
             const size_t elementSize = LEN(offsetTable, setId);
             for (size_t elementId = 0; elementId < elementSize; elementId++) {
-                const unsigned int currElm = elementLookupTable[setId][elementId];
-                const unsigned int currElementSize = LEN(offsetTable, currElm);
+                const size_t currElm = elementLookupTable[setId][elementId];
+                const size_t currElementSize = LEN(offsetTable, currElm);
                 const bool elementFound = std::binary_search(elementLookupTable[currElm],
                                                              elementLookupTable[currElm] + currElementSize, setId);
                 // this is a new connection since setId is not contained in currentElementSet
@@ -164,7 +191,7 @@ size_t AlignmentSymmetry::findMissingLinks(unsigned int ** elementLookupTable, s
     return symmetricElementCount;
 }
 
-void AlignmentSymmetry::addMissingLinks(unsigned int **elementLookupTable,
+void AlignmentSymmetry::addMissingLinks(size_t **elementLookupTable,
                                         size_t * offsetTableWithOutNewLinks, size_t * offsetTableWithNewLinks, size_t dbSize, unsigned short **elementScoreTable) {
 
     // iterate over all connections and check if it exists in the corresponding set
@@ -182,13 +209,13 @@ void AlignmentSymmetry::addMissingLinks(unsigned int **elementLookupTable,
             EXIT(EXIT_FAILURE);
         }
         for(size_t elementId = 0; elementId < oldElementSize; elementId++) {
-            const unsigned int currElm = elementLookupTable[setId][elementId];
-            if(currElm == UINT_MAX || currElm > dbSize){
+            const size_t currElm = elementLookupTable[setId][elementId];
+            if(currElm == SIZE_MAX || currElm >= dbSize){
                 Debug(Debug::ERROR) << "currElm > dbSize in element list (addMissingLinks). This should not happen.\n";
                 EXIT(EXIT_FAILURE);
             }
-            const unsigned int oldCurrElementSize = LEN(offsetTableWithOutNewLinks, currElm);
-            const unsigned int newCurrElementSize = LEN(offsetTableWithNewLinks, currElm);
+            const size_t oldCurrElementSize = LEN(offsetTableWithOutNewLinks, currElm);
+            const size_t newCurrElementSize = LEN(offsetTableWithNewLinks, currElm);
 
             bool found = false;
             // check if setId is already in set of currElm
@@ -199,12 +226,17 @@ void AlignmentSymmetry::addMissingLinks(unsigned int **elementLookupTable,
             if(found == false){ // add connection if it could not be found
                 // find pos to write
                 size_t pos = oldCurrElementSize;
-                while( pos < newCurrElementSize && elementLookupTable[currElm][pos] != UINT_MAX ){
+                while( pos < newCurrElementSize && elementLookupTable[currElm][pos] != SIZE_MAX ){
                     pos++;
                 }
 
                 if(pos >= newCurrElementSize){
-                    Debug(Debug::ERROR) << "pos(" << pos << ") > newCurrElementSize(" << newCurrElementSize << "). This should not happen.\n";
+                    Debug(Debug::ERROR) << "pos(" << pos << ") > newCurrElementSize(" << newCurrElementSize
+                                        << ") while adding reverse link setId=" << setId
+                                        << " -> currElm=" << currElm
+                                        << " oldCurrElementSize=" << oldCurrElementSize
+                                        << " oldElementSize=" << oldElementSize
+                                        << ". This should not happen.\n";
                     EXIT(EXIT_FAILURE);
                 }
                 elementLookupTable[currElm][pos] = setId;
@@ -215,7 +247,7 @@ void AlignmentSymmetry::addMissingLinks(unsigned int **elementLookupTable,
 }
 
 // sort each element vector for bsearch
-void AlignmentSymmetry::sortElements(unsigned int **elementLookupTable, size_t *elementOffsets, size_t dbSize) {
+void AlignmentSymmetry::sortElements(size_t **elementLookupTable, size_t *elementOffsets, size_t dbSize) {
 #pragma omp parallel for schedule(dynamic, 1000)
     for (size_t i = 0; i < dbSize; i++) {
         SORT_SERIAL(elementLookupTable[i], elementLookupTable[i] + LEN(elementOffsets, i));

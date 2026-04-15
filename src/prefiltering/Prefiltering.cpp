@@ -821,18 +821,18 @@ bool Prefiltering::runSplit(const std::string &resultDB, const std::string &resu
             char *seqData = qdbr->getData(id, thread_idx);
             unsigned int qKey = qdbr->getDbKey(id);
             seq.mapSequence(id, qKey, seqData, qdbr->getSeqLen(id));
-            size_t targetSeqId = UINT_MAX;
+            size_t targetSeqId = SIZE_MAX;
             if (sameQTDB || includeIdentical) {
                 targetSeqId = tdbr->getId(seq.getDbKey());
                 // only the corresponding split should include the id (hack for the hack)
-                if (targetSeqId >= dbFrom && targetSeqId < (dbFrom + dbSize) && targetSeqId != UINT_MAX) {
+                if (targetSeqId != SIZE_MAX && targetSeqId >= dbFrom && targetSeqId < (dbFrom + dbSize)) {
                     targetSeqId = targetSeqId - dbFrom;
                     if(targetSeqId > tdbr->getSize()){
                         Debug(Debug::ERROR) << "targetSeqId: " << targetSeqId << " > target database size: "  << tdbr->getSize() <<  "\n";
                         EXIT(EXIT_FAILURE);
                     }
                 }else{
-                    targetSeqId = UINT_MAX;
+                    targetSeqId = SIZE_MAX;
                 }
             }
             // calculate prefiltering results
@@ -1138,6 +1138,5 @@ std::pair<int, int> Prefiltering::optimizeSplit(size_t totalMemoryInByte, DBRead
 
     return std::make_pair(-1, -1);
 }
-
 
 

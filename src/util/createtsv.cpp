@@ -15,57 +15,80 @@
 #define SIZE_T_MAX ((size_t) -1)
 #endif
 
+static std::string resolveIndexReaderSuffix(const std::string &dataName, int databaseType) {
+    if (databaseType & IndexReader::HEADERS) {
+        return "_h";
+    }
+    if (databaseType & IndexReader::SRC_HEADERS) {
+        if (FileUtil::fileExists((dataName + "_seq_h.dbtype").c_str())) {
+            return "_seq_h";
+        }
+        return "_h";
+    }
+    if (databaseType & IndexReader::SRC_SEQUENCES) {
+        if (FileUtil::fileExists((dataName + "_seq.dbtype").c_str())) {
+            return "_seq";
+        }
+        return "";
+    }
+    return "";
+}
+
 int createtsv(int argc, const char **argv, const Command &command) {
     Parameters &par = Parameters::getInstance();
     par.parseParameters(argc, argv, command, true, Parameters::PARSE_VARIADIC, 0);
 
     bool queryNucs = Parameters::isEqualDbtype(FileUtil::parseDbType(par.db1.c_str()), Parameters::DBTYPE_NUCLEOTIDES);
     bool targetNucs = Parameters::isEqualDbtype(FileUtil::parseDbType(par.db2.c_str()), Parameters::DBTYPE_NUCLEOTIDES);
-    const bool touch = (par.preloadMode != Parameters::PRELOAD_MODE_MMAP);
     int queryHeaderType = (queryNucs) ? IndexReader::SRC_HEADERS : IndexReader::HEADERS;
     queryHeaderType = (par.idxSeqSrc == 0) ? queryHeaderType :  (par.idxSeqSrc == 1) ?  IndexReader::HEADERS : IndexReader::SRC_HEADERS;
-    IndexReader qDbrHeader(par.db1, par.threads, queryHeaderType, (touch) ? (IndexReader::PRELOAD_INDEX | IndexReader::PRELOAD_DATA) : 0);
-    IndexReader * tDbrHeader=NULL;
-    DBReader<unsigned int> * queryDB = qDbrHeader.sequenceReader;
-    DBReader<unsigned int> * targetDB = NULL;
+    const std::string queryHeaderData = par.db1 + resolveIndexReaderSuffix(par.db1, queryHeaderType);
+    const std::string queryHeaderIndex = queryHeaderData + ".index";
+    DBReader<size_t> queryHeaderDb(queryHeaderData.c_str(), queryHeaderIndex.c_str(), par.threads, DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+    queryHeaderDb.open(DBReader<size_t>::NOSORT);
+    DBReader<size_t> * queryDB = &queryHeaderDb;
+    DBReader<size_t> * targetDB = NULL;
     bool sameDB = (par.db2.compare(par.db1) == 0);
     const bool hasTargetDB = par.filenames.size() > 3;
-    DBReader<unsigned int>::Index * qHeaderIndex = qDbrHeader.sequenceReader->getIndex();
-    DBReader<unsigned int>::Index * tHeaderIndex = NULL;
+    DBReader<size_t>::Index * qHeaderIndex = queryDB->getIndex();
+    DBReader<size_t>::Index * tHeaderIndex = NULL;
+    DBReader<size_t> *targetHeaderDb = NULL;
 
     if (hasTargetDB) {
         if (sameDB) {
-            tDbrHeader = &qDbrHeader;
             tHeaderIndex = qHeaderIndex;
             targetDB = queryDB;
         } else {
-
             int targetHeaderType = (targetNucs) ? IndexReader::SRC_HEADERS : IndexReader::HEADERS;
-            targetHeaderType = (par.idxSeqSrc == 0) ? targetHeaderType :  (par.idxSeqSrc == 1) ?  IndexReader::HEADERS : IndexReader::SRC_HEADERS;
-
-            tDbrHeader = new IndexReader(par.db2, par.threads, targetHeaderType, touch);
-            tHeaderIndex = tDbrHeader->sequenceReader->getIndex();
-            targetDB = tDbrHeader->sequenceReader;
+            targetHeaderType = (par.idxSeqSrc == 0) ? targetHeaderType : (par.idxSeqSrc == 1) ? IndexReader::HEADERS : IndexReader::SRC_HEADERS;
+            const std::string targetHeaderData = par.db2 + resolveIndexReaderSuffix(par.db2, targetHeaderType);
+            const std::string targetHeaderIndex = targetHeaderData + ".index";
+            targetHeaderDb = new DBReader<size_t>(targetHeaderData.c_str(), targetHeaderIndex.c_str(), par.threads, DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+            targetHeaderDb->open(DBReader<size_t>::NOSORT);
+            tHeaderIndex = targetHeaderDb->getIndex();
+            targetDB = targetHeaderDb;
         }
     }
 
-    DBReader<unsigned int> *reader;
+    DBReader<size_t> *reader;
     if (hasTargetDB) {
 
-        reader = new DBReader<unsigned int>(par.db3.c_str(), par.db3Index.c_str(), par.threads, DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
+        reader = new DBReader<size_t>(par.db3.c_str(), par.db3Index.c_str(), par.threads, DBReader<size_t>::USE_INDEX|DBReader<size_t>::USE_DATA);
     } else {
 
-        reader = new DBReader<unsigned int>(par.db2.c_str(), par.db2Index.c_str(), par.threads, DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
+        reader = new DBReader<size_t>(par.db2.c_str(), par.db2Index.c_str(), par.threads, DBReader<size_t>::USE_INDEX|DBReader<size_t>::USE_DATA);
     }
-    reader->open(DBReader<unsigned int>::LINEAR_ACCCESS);
+    reader->open(DBReader<size_t>::LINEAR_ACCCESS);
 
-    uint16_t extended = DBReader<unsigned int>::getExtendedDbtype(reader->getDbtype());
+    uint16_t extended = DBReader<size_t>::getExtendedDbtype(reader->getDbtype());
     bool needSET = false;
-    std::map<unsigned int, std::string> qSetToSource, tSetToSource;
+    std::map<size_t, std::string> qSetToSource, tSetToSource;
     if (extended & Parameters::DBTYPE_EXTENDED_SET) {
         needSET = true;
-        qSetToSource = Util::readLookup((par.db1 + ".source"), false);
-        tSetToSource = Util::readLookup((par.db2 + ".source"), false);
+        std::map<unsigned int, std::string> qLookup = Util::readLookup((par.db1 + ".source"), false);
+        std::map<unsigned int, std::string> tLookup = Util::readLookup((par.db2 + ".source"), false);
+        qSetToSource.insert(qLookup.begin(), qLookup.end());
+        tSetToSource.insert(tLookup.begin(), tLookup.end());
     }
 
     const std::string& dataFile = hasTargetDB ? par.db4 : par.db3;
@@ -91,7 +114,7 @@ int createtsv(int argc, const char **argv, const Command &command) {
 
 #pragma omp for schedule(dynamic, 1000)
         for (size_t i = 0; i < reader->getSize(); ++i) {
-            unsigned int queryKey = reader->getDbKey(i);
+            size_t queryKey = reader->getDbKey(i);
             size_t queryIndex = queryDB->getId(queryKey);
 
             char *headerData = queryDB->getData(queryIndex, thread_idx);
@@ -127,7 +150,7 @@ int createtsv(int argc, const char **argv, const Command &command) {
                 if(targetColumn == SIZE_T_MAX){
                     targetAccession = "";
                 } else if (hasTargetDB) {
-                    unsigned int targetKey = (unsigned int) strtoul(dbKey, NULL, 10);
+                    size_t targetKey = strtoull(dbKey, NULL, 10);
                     size_t targetIndex = targetDB->getId(targetKey);
                     char *targetData = targetDB->getData(targetIndex, thread_idx);
                     if (targetData == NULL) {
@@ -186,10 +209,9 @@ int createtsv(int argc, const char **argv, const Command &command) {
 
     reader->close();
     delete reader;
-    if (hasTargetDB) {
-        if (sameDB == false) {
-            delete tDbrHeader;
-        }
+    if (targetHeaderDb != NULL) {
+        targetHeaderDb->close();
+        delete targetHeaderDb;
     }
     qSetToSource.clear();
     tSetToSource.clear();

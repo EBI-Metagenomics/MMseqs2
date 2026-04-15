@@ -421,7 +421,7 @@ int createdb(int argc, const char **argv, const Command& command) {
     std::string hdrDataFile = dataFile + "_h";
     std::string hdrIndexFile = dataFile + "_h.index";
 
-    unsigned int entries_num = 0;
+    size_t entries_num = 0;
     const char newline = '\n';
 
     size_t sampleCount = 0;
@@ -548,7 +548,7 @@ int createdb(int argc, const char **argv, const Command& command) {
                 EXIT(EXIT_FAILURE);
             }
 
-            unsigned int id = par.identifierOffset + entries_num;
+            size_t id = par.identifierOffset + entries_num;
             if (dbType == -1) {
                 // check for the first 10 sequences if they are nucleotide sequences
                 if (sampleCount < 10 || (sampleCount % 100) == 0) {
@@ -613,7 +613,7 @@ int createdb(int argc, const char **argv, const Command& command) {
             header.push_back('\n');
 
             // Finally write down the entry
-            unsigned int splitIdx = id % shuffleSplits;
+            unsigned int splitIdx = static_cast<unsigned int>(id % shuffleSplits);
             sourceLookup[splitIdx].emplace_back(fileIdx);
             if (par.createdbMode == Parameters::SEQUENCE_SPLIT_MODE_SOFT) {
                 // +2 to emulate the \n\0
@@ -732,8 +732,8 @@ int createdb(int argc, const char **argv, const Command& command) {
             }
         }
         if (par.writeLookup == true) {
-            DBReader<unsigned int> readerHeader(hdrDataFile.c_str(), hdrIndexFile.c_str(), 1, DBReader<unsigned int>::USE_DATA | DBReader<unsigned int>::USE_INDEX);
-            readerHeader.open(DBReader<unsigned int>::NOSORT);
+            DBReader<size_t> readerHeader(hdrDataFile.c_str(), hdrIndexFile.c_str(), 1, DBReader<size_t>::USE_DATA | DBReader<size_t>::USE_INDEX);
+            readerHeader.open(DBReader<size_t>::NOSORT);
             // create lookup file
             std::string lookupFile = dataFile + ".lookup";
             FILE* file = FileUtil::openAndDelete(lookupFile.c_str(), "w");
@@ -741,15 +741,15 @@ int createdb(int argc, const char **argv, const Command& command) {
             buffer.reserve(2048);
             unsigned int splitIdx = 0;
             unsigned int splitCounter = 0;
-            DBReader<unsigned int>::LookupEntry entry;
-            for (unsigned int id = 0; id < readerHeader.getSize(); id++) {
+            DBReader<size_t>::LookupEntry entry;
+            for (size_t id = 0; id < readerHeader.getSize(); id++) {
                 size_t splitSize = sourceLookup[splitIdx].size();
                 if (splitSize == 0 || splitCounter > sourceLookup[splitIdx].size() - 1) {
                     splitIdx++;
                     splitCounter = 0;
                 }
                 char *header = readerHeader.getData(id, 0);
-                entry.id = id;
+                entry.id = readerHeader.getDbKey(id);
                 entry.entryName = Util::parseFastaHeader(header);
                 if (entry.entryName.empty()) {
                     Debug(Debug::WARNING) << "Cannot extract identifier from entry " << entries_num << "\n";

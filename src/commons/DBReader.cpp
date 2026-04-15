@@ -22,6 +22,16 @@
 #endif
 
 template <typename T>
+static inline size_t dbReaderMissingId() {
+    return UINT_MAX;
+}
+
+template <>
+inline size_t dbReaderMissingId<size_t>() {
+    return SIZE_MAX;
+}
+
+template <typename T>
 DBReader<T>::DBReader(const char* dataFileName_, const char* indexFileName_, int threads, int dataMode) :
 threads(threads), dataMode(dataMode), dataFileName(strdup(dataFileName_)),
         indexFileName(strdup(indexFileName_)), size(0), dataFiles(NULL), dataSizeOffset(NULL), dataFileCnt(0),
@@ -243,16 +253,37 @@ template<>
 void DBReader<unsigned int>::sortIndex(float *weights) {
 
     this->accessType=DBReader::SORT_BY_WEIGHTS;
-    std::pair<unsigned int, float> *sortForMapping = new std::pair<unsigned int, float>[size];
-    id2local = new unsigned int[size];
-    local2id = new unsigned int[size];
-    incrementMemory(sizeof(unsigned int) * 2 * size);
+    std::pair<size_t, float> *sortForMapping = new std::pair<size_t, float>[size];
+    id2local = new size_t[size];
+    local2id = new size_t[size];
+    incrementMemory(sizeof(size_t) * 2 * size);
     for (size_t i = 0; i < size; i++) {
         id2local[i] = i;
         local2id[i] = i;
         sortForMapping[i] = std::make_pair(i, weights[i]);
     }
     //this sort has to be stable to assure same clustering results
+    SORT_PARALLEL(sortForMapping, sortForMapping + size, comparePairByWeight());
+    for (size_t i = 0; i < size; i++) {
+        id2local[sortForMapping[i].first] = i;
+        local2id[i] = sortForMapping[i].first;
+    }
+    delete[] sortForMapping;
+}
+
+template<>
+void DBReader<size_t>::sortIndex(float *weights) {
+
+    this->accessType=DBReader::SORT_BY_WEIGHTS;
+    std::pair<size_t, float> *sortForMapping = new std::pair<size_t, float>[size];
+    id2local = new size_t[size];
+    local2id = new size_t[size];
+    incrementMemory(sizeof(size_t) * 2 * size);
+    for (size_t i = 0; i < size; i++) {
+        id2local[i] = i;
+        local2id[i] = i;
+        sortForMapping[i] = std::make_pair(i, weights[i]);
+    }
     SORT_PARALLEL(sortForMapping, sortForMapping + size, comparePairByWeight());
     for (size_t i = 0; i < size; i++) {
         id2local[sortForMapping[i].first] = i;
@@ -273,8 +304,8 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
     
     if ((isSortedById == false) && (accessType != HARDNOSORT) && (accessType != SORT_BY_OFFSET)) {
         // create an array of the joint original indeces --> this will be sorted:
-        unsigned int *sortedIndices = new unsigned int[size];
-        for (unsigned int i = 0; i < size; ++i) {
+        size_t *sortedIndices = new size_t[size];
+        for (size_t i = 0; i < size; ++i) {
             sortedIndices[i] = i;
         }
         // sort sortedIndices based on index.id:
@@ -291,16 +322,16 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
         // based on: https://stackoverflow.com/questions/7365814/in-place-array-reordering
         Index indexAndOffsetBuff;
 
-        for (unsigned int i = 0; i < size; i++) {
+        for (size_t i = 0; i < size; i++) {
             // fill buffers with what will be overwritten:
             indexAndOffsetBuff.id = index[i].id;
             indexAndOffsetBuff.offset = index[i].offset;
             indexAndOffsetBuff.length = index[i].length;
 
-            unsigned int j = i;
+            size_t j = i;
             while (1) {
                 // The inner loop won't re-process already processed elements
-                unsigned int k = sortedIndices[j];
+                size_t k = sortedIndices[j];
                 sortedIndices[j] = j; // mutating sortedIndices in the process
                 if (k == i) {
                     break;
@@ -324,10 +355,10 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
     }
     if (accessType == SORT_BY_LENGTH) {
         // sort the entries by the length of the sequences
-        std::pair<unsigned int, unsigned int> *sortForMapping = new std::pair<unsigned int, unsigned int>[size];
-        id2local = new unsigned int[size];
-        local2id = new unsigned int[size];
-        incrementMemory(sizeof(unsigned int) * 2 * size);
+        std::pair<size_t, unsigned int> *sortForMapping = new std::pair<size_t, unsigned int>[size];
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
         for (size_t i = 0; i < size; i++) {
             id2local[i] = i;
             local2id[i] = i;
@@ -349,9 +380,9 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
         std::mt19937 rnd(0);
         std::shuffle(tmpIndex, tmpIndex + size, rnd);
 
-        id2local = new unsigned int[size];
-        local2id = new unsigned int[size];
-        incrementMemory(sizeof(unsigned int) * 2 * size);
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
 
         for (size_t i = 0; i < size; i++) {
             id2local[tmpIndex[i]] = i;
@@ -373,10 +404,10 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
         }
 
         // sort the entries by the offset of the sequences
-        std::pair<unsigned int, size_t> *sortForMapping = new std::pair<unsigned int, size_t>[size];
-        id2local = new unsigned int[size];
-        local2id = new unsigned int[size];
-        incrementMemory(sizeof(unsigned int) * 2 * size);
+        std::pair<size_t, size_t> *sortForMapping = new std::pair<size_t, size_t>[size];
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
 
         for (size_t i = 0; i < size; i++) {
             id2local[i] = i;
@@ -391,10 +422,10 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
         delete[] sortForMapping;
     } else if (accessType == SORT_BY_ID_OFFSET) {
         // sort the entries by the offset of the sequences
-        std::pair<unsigned int, Index> *sortForMapping = new std::pair<unsigned int, Index>[size];
-        id2local = new unsigned int[size];
-        local2id = new unsigned int[size];
-        incrementMemory(sizeof(unsigned int) * 2 * size);
+        std::pair<size_t, Index> *sortForMapping = new std::pair<size_t, Index>[size];
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
 
         for (size_t i = 0; i < size; i++) {
             id2local[i] = i;
@@ -409,9 +440,9 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
         delete[] sortForMapping;
     } else if (accessType == SORT_BY_LINE) {
         // sort the entries by the original line number in the index file
-        id2local = new unsigned int[size];
-        local2id = new unsigned int[size];
-        incrementMemory(sizeof(unsigned int) * 2 * size);
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
 
         for (size_t i = 0; i < size; i++) {
             id2local[i] = mappingToOriginalIndex[i];
@@ -419,6 +450,153 @@ void DBReader<unsigned int>::sortIndex(bool isSortedById) {
         }
     } else if (accessType == SORT_BY_OFFSET) {
         // sort index based on index.offset (no id sorting):
+        SORT_PARALLEL(index, index + size, Index::compareByOffset);
+    }
+    if (mappingToOriginalIndex) {
+        delete [] mappingToOriginalIndex;
+    }
+}
+
+template<>
+void DBReader<size_t>::sortIndex(bool isSortedById) {
+
+    size_t* mappingToOriginalIndex = NULL;
+    if (accessType == SORT_BY_LINE) {
+        mappingToOriginalIndex = new size_t[size];
+    }
+
+    if ((isSortedById == false) && (accessType != HARDNOSORT) && (accessType != SORT_BY_OFFSET)) {
+        size_t *sortedIndices = new size_t[size];
+        for (size_t i = 0; i < size; ++i) {
+            sortedIndices[i] = i;
+        }
+        SORT_PARALLEL(sortedIndices, sortedIndices + size, sortIndecesById(index));
+
+        if (accessType == SORT_BY_LINE) {
+            for (size_t i = 0; i < size; ++i) {
+                mappingToOriginalIndex[i] = sortedIndices[i];
+            }
+        }
+
+        Index indexAndOffsetBuff;
+
+        for (size_t i = 0; i < size; i++) {
+            indexAndOffsetBuff.id = index[i].id;
+            indexAndOffsetBuff.offset = index[i].offset;
+            indexAndOffsetBuff.length = index[i].length;
+
+            size_t j = i;
+            while (1) {
+                size_t k = sortedIndices[j];
+                sortedIndices[j] = j;
+                if (k == i) {
+                    break;
+                }
+                index[j].id = index[k].id;
+                index[j].offset = index[k].offset;
+                index[j].length = index[k].length;
+                j = k;
+                index[j].id = indexAndOffsetBuff.id;
+                index[j].offset = indexAndOffsetBuff.offset;
+                index[j].length = indexAndOffsetBuff.length;
+            }
+        }
+        delete[] sortedIndices;
+    } else if (accessType == SORT_BY_LINE) {
+        for (size_t i = 0; i < size; ++i) {
+            mappingToOriginalIndex[i] = i;
+        }
+    }
+    if (accessType == SORT_BY_LENGTH) {
+        std::pair<size_t, unsigned int> *sortForMapping = new std::pair<size_t, unsigned int>[size];
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
+        for (size_t i = 0; i < size; i++) {
+            id2local[i] = i;
+            local2id[i] = i;
+            sortForMapping[i] = std::make_pair(i, index[i].length);
+        }
+        SORT_PARALLEL(sortForMapping, sortForMapping + size, comparePairBySeqLength());
+        for (size_t i = 0; i < size; i++) {
+            id2local[sortForMapping[i].first] = i;
+            local2id[i] = sortForMapping[i].first;
+        }
+        delete[] sortForMapping;
+    } else if (accessType == SHUFFLE) {
+        size_t *tmpIndex = new size_t[size];
+        for (size_t i = 0; i < size; i++) {
+            tmpIndex[i] = i;
+        }
+
+        std::mt19937 rnd(0);
+        std::shuffle(tmpIndex, tmpIndex + size, rnd);
+
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
+
+        for (size_t i = 0; i < size; i++) {
+            id2local[tmpIndex[i]] = i;
+            local2id[i] = tmpIndex[i];
+        }
+        delete[] tmpIndex;
+
+    } else if (accessType == LINEAR_ACCCESS) {
+        bool isSortedByOffset = true;
+        size_t prevOffset = index[0].offset;
+        for (size_t i = 0; i < size; i++) {
+            isSortedByOffset &= (prevOffset <= index[i].offset);
+            prevOffset = index[i].offset;
+        }
+        if (isSortedByOffset == true && isSortedById == true) {
+            accessType = NOSORT;
+            return;
+        }
+
+        std::pair<size_t, size_t> *sortForMapping = new std::pair<size_t, size_t>[size];
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
+
+        for (size_t i = 0; i < size; i++) {
+            id2local[i] = i;
+            local2id[i] = i;
+            sortForMapping[i] = std::make_pair(i, index[i].offset);
+        }
+        SORT_PARALLEL(sortForMapping, sortForMapping + size, comparePairByOffset());
+        for (size_t i = 0; i < size; i++) {
+            id2local[sortForMapping[i].first] = i;
+            local2id[i] = sortForMapping[i].first;
+        }
+        delete[] sortForMapping;
+    } else if (accessType == SORT_BY_ID_OFFSET) {
+        std::pair<size_t, Index> *sortForMapping = new std::pair<size_t, Index>[size];
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
+
+        for (size_t i = 0; i < size; i++) {
+            id2local[i] = i;
+            local2id[i] = i;
+            sortForMapping[i] = std::make_pair(i, index[i]);
+        }
+        SORT_PARALLEL(sortForMapping, sortForMapping + size, comparePairByIdAndOffset());
+        for (size_t i = 0; i < size; i++) {
+            id2local[sortForMapping[i].first] = i;
+            local2id[i] = sortForMapping[i].first;
+        }
+        delete[] sortForMapping;
+    } else if (accessType == SORT_BY_LINE) {
+        id2local = new size_t[size];
+        local2id = new size_t[size];
+        incrementMemory(sizeof(size_t) * 2 * size);
+
+        for (size_t i = 0; i < size; i++) {
+            id2local[i] = mappingToOriginalIndex[i];
+            local2id[mappingToOriginalIndex[i]] = i;
+        }
+    } else if (accessType == SORT_BY_OFFSET) {
         SORT_PARALLEL(index, index + size, Index::compareByOffset);
     }
     if (mappingToOriginalIndex) {
@@ -656,11 +834,11 @@ void DBReader<T>::touchData(size_t id) {
 template <typename T> char* DBReader<T>::getDataByDBKey(T dbKey, int thrIdx) {
     size_t id = getId(dbKey);
     if(compression == COMPRESSED ){
-        return (id != UINT_MAX) ? getDataCompressed(id, thrIdx) : NULL;
+        return (id != dbReaderMissingId<T>()) ? getDataCompressed(id, thrIdx) : NULL;
     } if(padded) {
-        return (id != UINT_MAX) ? getUnpadded(id, thrIdx) : NULL;
+        return (id != dbReaderMissingId<T>()) ? getUnpadded(id, thrIdx) : NULL;
     } else{
-        return (id != UINT_MAX) ? getDataByOffset(index[id].offset) : NULL;
+        return (id != dbReaderMissingId<T>()) ? getDataByOffset(index[id].offset) : NULL;
     }
 }
 
@@ -749,6 +927,16 @@ void DBReader<unsigned int>::lookupEntryToBuffer(std::string& buffer, const Look
 }
 
 template<>
+void DBReader<size_t>::lookupEntryToBuffer(std::string& buffer, const LookupEntry& entry) {
+    buffer.append(SSTR(entry.id));
+    buffer.append(1, '\t');
+    buffer.append(entry.entryName);
+    buffer.append(1, '\t');
+    buffer.append(SSTR(entry.fileNumber));
+    buffer.append(1, '\n');
+}
+
+template<>
 void DBReader<std::string>::lookupEntryToBuffer(std::string& buffer, const LookupEntry& entry) {
     buffer.append(entry.id);
     buffer.append(1, '\t');
@@ -761,9 +949,9 @@ void DBReader<std::string>::lookupEntryToBuffer(std::string& buffer, const Looku
 template <typename T> size_t DBReader<T>::getId (T dbKey){
     size_t id = bsearch(index, size, dbKey);
     if (id2local != NULL) {
-        return (id < size && index[id].id == dbKey) ? id2local[id] : UINT_MAX;
+        return (id < size && index[id].id == dbKey) ? id2local[id] : dbReaderMissingId<T>();
     }
-    return (id < size && index[id].id == dbKey ) ? id : UINT_MAX;
+    return (id < size && index[id].id == dbKey ) ? id : dbReaderMissingId<T>();
 }
 
 template <typename T> size_t DBReader<T>::maxCount(char c) {
@@ -901,12 +1089,22 @@ void DBReader<unsigned int>::readIndexId(unsigned int* id, char*, const char** c
 }
 
 template<>
+void DBReader<size_t>::readIndexId(size_t* id, char*, const char** cols) {
+    *id = Util::fast_atoi<size_t>(cols[0]);
+}
+
+template<>
 unsigned int DBReader<std::string>::indexIdToNum(std::string * id){
     return id->size();
 }
 template<>
 unsigned int DBReader<unsigned int>::indexIdToNum(unsigned int * id) {
     return *id;
+}
+
+template<>
+unsigned int DBReader<size_t>::indexIdToNum(size_t * id) {
+    return static_cast<unsigned int>(*id);
 }
 
 template <typename T> void DBReader<T>::unmapData() {
@@ -1258,4 +1456,5 @@ void DBReader<T>::decomposeDomainByAminoAcid(size_t worldRank, size_t worldSize,
 }
 
 template class DBReader<unsigned int>;
+template class DBReader<size_t>;
 template class DBReader<std::string>;

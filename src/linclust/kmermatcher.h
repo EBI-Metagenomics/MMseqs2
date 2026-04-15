@@ -6,6 +6,7 @@
 #include "BaseMatrix.h"
 
 #include <queue>
+#include <unordered_set>
 
 struct SequencePosition{
     unsigned short score;
@@ -49,7 +50,7 @@ struct SequencePosition{
 template <typename T>
 struct __attribute__((__packed__))KmerPosition {
     size_t kmer;
-    unsigned int id;
+    size_t id;
     T seqLen;
     T pos;
 
@@ -133,7 +134,7 @@ struct __attribute__((__packed__))KmerPosition {
 
 
 struct __attribute__((__packed__)) KmerEntry {
-    unsigned int seqId;
+    size_t seqId;
     short diagonal;
     unsigned char score;
     void setReverse(bool ){
@@ -145,7 +146,7 @@ struct __attribute__((__packed__)) KmerEntry {
 };
 
 struct __attribute__((__packed__)) KmerEntryRev {
-    unsigned int seqId;
+    size_t seqId;
     short diagonal;
     unsigned char score;
     unsigned char rev;
@@ -159,15 +160,15 @@ struct __attribute__((__packed__)) KmerEntryRev {
 
 struct FileKmerPosition {
     size_t repSeq;
-    unsigned int id;
+    size_t id;
     short pos;
     unsigned char score;
-    unsigned int file;
+    size_t file;
     char reverse;
     FileKmerPosition(){}
-    FileKmerPosition(size_t repSeq, unsigned int id,short pos, unsigned char score, unsigned int file):
+    FileKmerPosition(size_t repSeq, size_t id,short pos, unsigned char score, size_t file):
             repSeq(repSeq), id(id), pos(pos), score(score), file(file), reverse(0) {}
-    FileKmerPosition(size_t repSeq, unsigned int id,short pos, unsigned char score, char reverse, unsigned int file):
+    FileKmerPosition(size_t repSeq, size_t id,short pos, unsigned char score, char reverse, size_t file):
             repSeq(repSeq), id(id), pos(pos), score(score), file(file), reverse(reverse) {}
 };
 
@@ -196,7 +197,7 @@ template  <int TYPE, typename T>
 size_t assignGroup(KmerPosition<T> *kmers, size_t splitKmerCount, bool includeOnlyExtendable, int covMode, float covThr);
 
 template <int TYPE, typename T>
-void mergeKmerFilesAndOutput(DBWriter & dbw, std::vector<std::string> tmpFiles, std::vector<char> &repSequence);
+void mergeKmerFilesAndOutput(DBWriter & dbw, std::vector<std::string> tmpFiles, std::unordered_set<size_t> &repSequence);
 
 typedef std::priority_queue<FileKmerPosition, std::vector<FileKmerPosition>, CompareResultBySeqId> KmerPositionQueue;
 
@@ -210,21 +211,20 @@ void writeKmersToDisk(std::string tmpFile, KmerPosition<seqLenType> *kmers, size
 
 template <int TYPE, typename T>
 void writeKmerMatcherResult(DBWriter & dbw, KmerPosition<T> *hashSeqPair, size_t totalKmers,
-                            std::vector<char> &repSequence, size_t threads);
+                            std::unordered_set<size_t> &repSequence, size_t threads);
 
 
 template <typename T>
 KmerPosition<T> * doComputation(size_t totalKmers, size_t split, size_t splits, std::string splitFile,
-                                DBReader<unsigned int> & seqDbr, Parameters & par, BaseMatrix  * subMat,
+                                DBReader<size_t> & seqDbr, Parameters & par, BaseMatrix  * subMat,
                                 size_t KMER_SIZE, size_t chooseTopKmer, float chooseTopKmerScale = 0.0);
 template <typename T>
 KmerPosition<T> *initKmerPositionMemory(size_t size);
 
 template <int TYPE, typename T>
-std::pair<size_t, size_t>  fillKmerPositionArray(KmerPosition<T> * kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+std::pair<size_t, size_t>  fillKmerPositionArray(KmerPosition<T> * kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                  Parameters & par, BaseMatrix * subMat, bool hashWholeSequence,
                                                  size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution);
-
 
 void maskSequence(int maskMode, int maskLowerCase,
                   Sequence &seq, int maskLetter, ProbabilityMatrix * probMatrix);
@@ -233,9 +233,9 @@ template <typename T>
 size_t computeMemoryNeededLinearfilter(size_t totalKmer);
 
 template <typename T>
-std::vector<std::pair<size_t, size_t>> setupKmerSplits(Parameters &par, BaseMatrix * subMat, DBReader<unsigned int> &seqDbr, size_t totalKmers, size_t splits);
+std::vector<std::pair<size_t, size_t>> setupKmerSplits(Parameters &par, BaseMatrix * subMat, DBReader<size_t> &seqDbr, size_t totalKmers, size_t splits);
 
-size_t computeKmerCount(DBReader<unsigned int> &reader, size_t KMER_SIZE, size_t chooseTopKmer,
+size_t computeKmerCount(DBReader<size_t> &reader, size_t KMER_SIZE, size_t chooseTopKmer,
                         float chooseTopKmerScale = 0.0);
 
 void setLinearFilterDefault(Parameters *p);

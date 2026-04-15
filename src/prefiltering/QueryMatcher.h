@@ -31,7 +31,7 @@ struct statistics_t{
 };
 
 struct hit_t {
-    unsigned int seqId;
+    size_t seqId;
     int prefScore;
     unsigned short diagonal;
 
@@ -60,8 +60,8 @@ public:
     ~QueryMatcher();
 
     // returns result for the sequence
-    // identityId is the id of the identitical sequence in the target database if there is any, UINT_MAX otherwise
-    std::pair<hit_t*, size_t> matchQuery(Sequence *querySeq, unsigned int identityId,  bool isNucleotide);
+    // identityId is the id of the identitical sequence in the target database if there is any, SIZE_MAX otherwise
+    std::pair<hit_t*, size_t> matchQuery(Sequence *querySeq, size_t identityId,  bool isNucleotide);
 
     void setQueryMatcherHook(QueryMatcherHook* hook) {
         this->hook = hook;
@@ -87,7 +87,7 @@ public:
         const char *wordCnt[255];
         size_t cols = Util::getWordsOfLine(data, wordCnt, 254);
         if (cols == 3) {
-            result.seqId = Util::fast_atoi<unsigned int>(wordCnt[0]);
+            result.seqId = Util::fast_atoi<size_t>(wordCnt[0]);
             result.prefScore = Util::fast_atoi<int>(wordCnt[1]);
             result.diagonal = static_cast<unsigned short>(Util::fast_atoi<short>(wordCnt[2]));
         } else {
@@ -117,7 +117,7 @@ public:
 
     static size_t prefilterHitToBuffer(char *buff1, hit_t &h) {
         char * basePos = buff1;
-        char * tmpBuff = Itoa::u32toa_sse2((uint32_t) h.seqId, buff1);
+        char * tmpBuff = Itoa::u64toa_sse2(static_cast<uint64_t>(h.seqId), buff1);
         *(tmpBuff-1) = '\t';
         int score = static_cast<int>(h.prefScore);
         tmpBuff = Itoa::i32toa_sse2(score, tmpBuff);
@@ -153,8 +153,8 @@ protected:
     // kmer threshold for kmer generator
     short kmerThr;
 
-    unsigned int maxDbMatches;
-    unsigned int dbSize;
+    size_t maxDbMatches;
+    size_t dbSize;
 
     // result hit buffer
     //CacheFriendlyOperations * diagonalMatcher;
@@ -222,7 +222,7 @@ protected:
     template <int TYPE>
     std::pair<hit_t *, size_t> getResult(CounterResult * results,
                                          size_t resultSize,
-                                         const unsigned int id,
+                                         const size_t id,
                                          const unsigned short thr,
                                          UngappedAlignment *ungappedAlignment,
                                          const int rescale);

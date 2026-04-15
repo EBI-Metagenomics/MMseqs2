@@ -4,7 +4,6 @@
 #include "Matcher.h"
 #include "QueryMatcher.h"
 #include "DBWriter.h"
-#include "IndexReader.h"
 #include "NucleotideMatrix.h"
 #include "SubstitutionMatrix.h"
 #include "SubstitutionMatrixProfileStates.h"
@@ -25,7 +24,7 @@ Alignment::Alignment(const std::string &querySeqDB, const std::string &targetSeq
         threads(static_cast<unsigned int>(par.threads)), compressed(par.compressed), outDB(outDB), outDBIndex(outDBIndex),
         maxSeqLen(par.maxSeqLen), compBiasCorrection(par.compBiasCorrection), compBiasCorrectionScale(par.compBiasCorrectionScale), altAlignment(par.altAlignment), alignmentOutputMode(par.alignmentOutputMode),
         maxAccept(static_cast<unsigned int>(par.maxAccept)), maxReject(static_cast<unsigned int>(par.maxRejected)), wrappedScoring(par.wrappedScoring),
-        lcaAlign(lcaAlign), qdbr(NULL), qDbrIdx(NULL), tdbr(NULL), tDbrIdx(NULL) {
+        lcaAlign(lcaAlign), qdbr(NULL), tdbr(NULL), qdbrIdx(NULL), tdbrIdx(NULL) {
     unsigned int alignmentMode = par.alignmentMode;
     if (alignmentMode == Parameters::ALIGNMENT_MODE_UNGAPPED) {
         Debug(Debug::ERROR) << "Use rescorediagonal for ungapped alignment mode.\n";
@@ -55,25 +54,28 @@ Alignment::Alignment(const std::string &querySeqDB, const std::string &targetSeq
         }
     }
 
-    uint16_t extended = DBReader<unsigned int>::getExtendedDbtype(FileUtil::parseDbType(prefDB.c_str()));
-    bool touch = (par.preloadMode != Parameters::PRELOAD_MODE_MMAP);
-    tDbrIdx = new IndexReader(targetSeqDB, par.threads,
-                              extended & Parameters::DBTYPE_EXTENDED_INDEX_NEED_SRC ? IndexReader::SRC_SEQUENCES : IndexReader::SEQUENCES,
-                              (touch) ? (IndexReader::PRELOAD_INDEX | IndexReader::PRELOAD_DATA) : 0);
-    tdbr = tDbrIdx->sequenceReader;
-    targetSeqType = tdbr->getDbtype();
+    if (Parameters::isEqualDbtype(FileUtil::parseDbType(targetSeqDB.c_str()), Parameters::DBTYPE_INDEX_DB)) {
+        tdbrIdx = new IndexReader(targetSeqDB, par.threads, IndexReader::SEQUENCES, 0, DBReader<unsigned int>::USE_INDEX | DBReader<unsigned int>::USE_DATA);
+        targetSeqType = tdbrIdx->sequenceReader->getDbtype();
+    } else {
+        tdbr = new DBReader<size_t>(targetSeqDB.c_str(), (targetSeqDB + ".index").c_str(), par.threads, DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+        tdbr->open(DBReader<size_t>::NOSORT);
+        targetSeqType = tdbr->getDbtype();
+    }
     sameQTDB = (targetSeqDB.compare(querySeqDB) == 0);
     if (sameQTDB == true) {
-        qDbrIdx = tDbrIdx;
         qdbr = tdbr;
+        qdbrIdx = tdbrIdx;
         querySeqType = targetSeqType;
     } else {
-        // open the sequence, prefiltering and output databases
-        qDbrIdx = new IndexReader(par.db1, par.threads,
-                                  extended & Parameters::DBTYPE_EXTENDED_INDEX_NEED_SRC ? IndexReader::SRC_SEQUENCES : IndexReader::SEQUENCES,
-                                  (touch) ? IndexReader::PRELOAD_INDEX : 0);
-        qdbr = qDbrIdx->sequenceReader;
-        querySeqType = qdbr->getDbtype();
+        if (Parameters::isEqualDbtype(FileUtil::parseDbType(querySeqDB.c_str()), Parameters::DBTYPE_INDEX_DB)) {
+            qdbrIdx = new IndexReader(querySeqDB, par.threads, IndexReader::SEQUENCES, 0, DBReader<unsigned int>::USE_INDEX | DBReader<unsigned int>::USE_DATA);
+            querySeqType = qdbrIdx->sequenceReader->getDbtype();
+        } else {
+            qdbr = new DBReader<size_t>(querySeqDB.c_str(), (querySeqDB + ".index").c_str(), par.threads, DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+            qdbr->open(DBReader<size_t>::NOSORT);
+            querySeqType = qdbr->getDbtype();
+        }
     }
 
     if (altAlignment > 0) {
@@ -120,12 +122,12 @@ Alignment::Alignment(const std::string &querySeqDB, const std::string &targetSeq
     //qdbr->readMmapedDataInMemory();
     // make sure to touch target after query, so if there is not enough memory for the query, at least the targets
     // might have had enough space left to be residung in the page cache
-    if (sameQTDB == false && tDbrIdx == NULL && par.preloadMode != Parameters::PRELOAD_MODE_MMAP) {
-        tdbr->readMmapedDataInMemory();
+    if (sameQTDB == false && par.preloadMode != Parameters::PRELOAD_MODE_MMAP) {
+        preloadTargetData();
     }
 
-    if (qdbr->getSize() <= threads) {
-        threads = qdbr->getSize();
+    if (getQuerySize() <= threads) {
+        threads = static_cast<unsigned int>(getQuerySize());
     }
 
     if (querySeqType == -1 || targetSeqType == -1) {
@@ -133,11 +135,11 @@ Alignment::Alignment(const std::string &querySeqDB, const std::string &targetSeq
         EXIT(EXIT_FAILURE);
     }
 
-    Debug(Debug::INFO) << "Query database size: "  << qdbr->getSize() << " type: " << Parameters::getDbTypeName(querySeqType) << "\n";
-    Debug(Debug::INFO) << "Target database size: " << tdbr->getSize() << " type: " << Parameters::getDbTypeName(targetSeqType) << "\n";
+    Debug(Debug::INFO) << "Query database size: "  << getQuerySize() << " type: " << Parameters::getDbTypeName(querySeqType) << "\n";
+    Debug(Debug::INFO) << "Target database size: " << getTargetSize() << " type: " << Parameters::getDbTypeName(targetSeqType) << "\n";
 
-    prefdbr = new DBReader<unsigned int>(prefDB.c_str(), prefDBIndex.c_str(), threads, DBReader<unsigned int>::USE_DATA|DBReader<unsigned int>::USE_INDEX);
-    prefdbr->open(DBReader<unsigned int>::LINEAR_ACCCESS);
+    prefdbr = new DBReader<size_t>(prefDB.c_str(), prefDBIndex.c_str(), threads, DBReader<size_t>::USE_DATA|DBReader<size_t>::USE_INDEX);
+    prefdbr->open(DBReader<size_t>::LINEAR_ACCCESS);
     reversePrefilterResult = Parameters::isEqualDbtype(prefdbr->getDbtype(), Parameters::DBTYPE_PREFILTER_REV_RES);
 
     correlationScoreWeight = par.correlationScoreWeight;
@@ -196,24 +198,88 @@ Alignment::~Alignment() {
     }
     delete m;
 
-    if (tDbrIdx != NULL) {
-        delete tDbrIdx;
-    }else{
+    if (tdbr != NULL) {
         tdbr->close();
         delete tdbr;
     }
+    if (sameQTDB == false && tdbrIdx != NULL) {
+        delete tdbrIdx;
+    } else if (sameQTDB == true) {
+        tdbrIdx = NULL;
+    }
 
     if (sameQTDB == false) {
-        if(qDbrIdx != NULL){
-            delete qDbrIdx;
-        }else{
+        if (qdbr != NULL) {
             qdbr->close();
             delete qdbr;
+        }
+        if (qdbrIdx != NULL) {
+            delete qdbrIdx;
         }
     }
 
     prefdbr->close();
     delete prefdbr;
+}
+
+size_t Alignment::getQuerySize() const {
+    return (qdbr != NULL) ? qdbr->getSize() : qdbrIdx->sequenceReader->getSize();
+}
+
+size_t Alignment::getTargetSize() const {
+    return (tdbr != NULL) ? tdbr->getSize() : tdbrIdx->sequenceReader->getSize();
+}
+
+int Alignment::getQueryDbtype() const {
+    return (qdbr != NULL) ? qdbr->getDbtype() : qdbrIdx->sequenceReader->getDbtype();
+}
+
+int Alignment::getTargetDbtype() const {
+    return (tdbr != NULL) ? tdbr->getDbtype() : tdbrIdx->sequenceReader->getDbtype();
+}
+
+size_t Alignment::getQueryId(size_t dbKey) const {
+    return (qdbr != NULL) ? qdbr->getId(dbKey) : qdbrIdx->sequenceReader->getId(static_cast<unsigned int>(dbKey));
+}
+
+size_t Alignment::getTargetId(size_t dbKey) const {
+    return (tdbr != NULL) ? tdbr->getId(dbKey) : tdbrIdx->sequenceReader->getId(static_cast<unsigned int>(dbKey));
+}
+
+char *Alignment::getQueryData(size_t id, unsigned int threadIdx) const {
+    return (qdbr != NULL) ? qdbr->getData(id, threadIdx) : qdbrIdx->sequenceReader->getData(static_cast<unsigned int>(id), threadIdx);
+}
+
+char *Alignment::getTargetData(size_t id, unsigned int threadIdx) const {
+    return (tdbr != NULL) ? tdbr->getData(id, threadIdx) : tdbrIdx->sequenceReader->getData(static_cast<unsigned int>(id), threadIdx);
+}
+
+unsigned int Alignment::getQuerySeqLen(size_t id) const {
+    return (qdbr != NULL) ? qdbr->getSeqLen(id) : qdbrIdx->sequenceReader->getSeqLen(static_cast<unsigned int>(id));
+}
+
+unsigned int Alignment::getTargetSeqLen(size_t id) const {
+    return (tdbr != NULL) ? tdbr->getSeqLen(id) : tdbrIdx->sequenceReader->getSeqLen(static_cast<unsigned int>(id));
+}
+
+unsigned int Alignment::getQueryMaxSeqLen() const {
+    return (qdbr != NULL) ? qdbr->getMaxSeqLen() : qdbrIdx->sequenceReader->getMaxSeqLen();
+}
+
+unsigned int Alignment::getTargetMaxSeqLen() const {
+    return (tdbr != NULL) ? tdbr->getMaxSeqLen() : tdbrIdx->sequenceReader->getMaxSeqLen();
+}
+
+size_t Alignment::getTargetAminoAcidDbSize() const {
+    return (tdbr != NULL) ? tdbr->getAminoAcidDBSize() : tdbrIdx->sequenceReader->getAminoAcidDBSize();
+}
+
+void Alignment::preloadTargetData() {
+    if (tdbr != NULL) {
+        tdbr->readMmapedDataInMemory();
+    } else if (tdbrIdx != NULL) {
+        tdbrIdx->sequenceReader->readMmapedDataInMemory();
+    }
 }
 
 void Alignment::run(const unsigned int mpiRank, const unsigned int mpiNumProc) {
@@ -250,7 +316,7 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
     if (alignmentOutputMode == Parameters::ALIGNMENT_OUTPUT_CLUSTER) {
         dbtype = Parameters::DBTYPE_CLUSTER_RES;
     }
-    dbtype = DBReader<unsigned int>::setExtendedDbtype(dbtype, DBReader<unsigned int>::getExtendedDbtype(prefdbr->getDbtype()));
+    dbtype = DBReader<size_t>::setExtendedDbtype(dbtype, DBReader<size_t>::getExtendedDbtype(prefdbr->getDbtype()));
     DBWriter dbw(outDB.c_str(), outDBIndex.c_str(), threads, compressed, dbtype);
     dbw.open();
 
@@ -260,7 +326,7 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
         return;
     }
 
-    EvalueComputation evaluer(tdbr->getAminoAcidDBSize(), this->m, gapOpen, gapExtend);
+    EvalueComputation evaluer(getTargetAminoAcidDbSize(), this->m, gapOpen, gapExtend);
 
     size_t totalMemory = Util::getTotalSystemMemory();
     size_t flushSize = 1000000;
@@ -288,7 +354,7 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
             Sequence qSeq(maxSeqLen, querySeqType, m, 0, false, compBiasCorrection);
             Sequence dbSeq(maxSeqLen, targetSeqType, m, 0, false, compBiasCorrection);
             const size_t maxMatcherSeqLen = Parameters::isEqualDbtype(querySeqType, Parameters::DBTYPE_NUCLEOTIDES)
-                                            ? maxSeqLen : std::max(tdbr->getMaxSeqLen(), qdbr->getMaxSeqLen());
+                                            ? maxSeqLen : std::max(getTargetMaxSeqLen(), getQueryMaxSeqLen());
 
             std::vector<Matcher::result_t> swResults;
             swResults.reserve(300);
@@ -316,18 +382,23 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
                 // get the prefiltering list
                 char *data, *origData;
                 data = origData = prefdbr->getData(id, thread_idx);
-                unsigned int queryDbKey = prefdbr->getDbKey(id);
+                size_t queryDbKey = prefdbr->getDbKey(id);
                 size_t origQueryLen = 0;
                 // only load query data if data != \0
                 if (*data != '\0') {
-                    size_t qId = qdbr->getId(queryDbKey);
-                    char *querySeqData = qdbr->getData(qId, thread_idx);
+                    size_t qId = getQueryId(queryDbKey);
+                    if (qId == SIZE_MAX) {
+                        Debug(Debug::ERROR) << "Query key " << queryDbKey
+                                            << " from prefilter result is missing in query database.\n";
+                        EXIT(EXIT_FAILURE);
+                    }
+                    char *querySeqData = getQueryData(qId, thread_idx);
                     if (querySeqData == NULL) {
                         Debug(Debug::ERROR) << "Query sequence " << queryDbKey
                                             << " is required in the prefiltering, but is not contained in the query sequence database.\nPlease check your database.\n";
                         EXIT(EXIT_FAILURE);
                     }
-                    size_t queryLen = qdbr->getSeqLen(qId);
+                    size_t queryLen = getQuerySeqLen(qId);
                     origQueryLen = queryLen;
                     if (wrappedScoring) {
                         queryToWrap = std::string(querySeqData, queryLen);
@@ -343,9 +414,10 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
                 // parse the prefiltering list and calculate a Smith-Waterman alignment for each sequence in the list
                 size_t passedNum = 0;
                 unsigned int rejected = 0;
+                bool isFirstPrefilterHit = true;
                 while (*data != '\0' && passedNum < maxAccept && rejected < maxReject) {
                     Util::parseKey(data, buffer);
-                    const unsigned int dbKey = (unsigned int) strtoul(buffer, NULL, 10);
+                    const size_t dbKey = strtoull(buffer, NULL, 10);
                     size_t elements = Util::getWordsOfLine(data, words, 10);
 
                     short diagonal = 0;
@@ -358,13 +430,28 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
                     }
                     data = Util::skipLine(data);
 
-                    size_t dbId = tdbr->getId(dbKey);
-                    char *dbSeqData = tdbr->getData(dbId, thread_idx);
+                    // Target-centric reverse prefilter results start each row with a synthetic
+                    // representative line "<row-key>\t0\t0". In the reverse align step that key
+                    // belongs to the query-side index DB, not the swapped target DB, so it must
+                    // not be treated as an actual target hit.
+                    if (isFirstPrefilterHit && reversePrefilterResult && sameQTDB == false && dbKey == queryDbKey) {
+                        isFirstPrefilterHit = false;
+                        continue;
+                    }
+                    isFirstPrefilterHit = false;
+
+                    size_t dbId = getTargetId(dbKey);
+                    if (dbId == SIZE_MAX) {
+                        Debug(Debug::ERROR) << "Target key " << dbKey
+                                            << " from prefilter result is missing in target database.\n";
+                        EXIT(EXIT_FAILURE);
+                    }
+                    char *dbSeqData = getTargetData(dbId, thread_idx);
                     if (dbSeqData == NULL) {
                         Debug(Debug::ERROR) << "Sequence " << dbKey << " is required in the prefiltering, but is not contained in the target sequence database!\nPlease check your database.\n";
                         EXIT(EXIT_FAILURE);
                     }
-                    dbSeq.mapSequence(dbId, dbKey, dbSeqData, tdbr->getSeqLen(dbId));
+                    dbSeq.mapSequence(dbId, dbKey, dbSeqData, getTargetSeqLen(dbId));
 
                     // check if the sequences could pass the coverage threshold
                     if (Util::canBeCovered(canCovThr, covMode, static_cast<float>(origQueryLen), static_cast<float>(dbSeq.L)) == false) {
@@ -409,13 +496,18 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
                     realigner->initQuery(&qSeq);
                     int realignAccepted = 0;
                     for (size_t result = 0; result < swResults.size() && realignAccepted < realignMaxSeqs; result++) {
-                        size_t dbId = tdbr->getId(swResults[result].dbKey);
-                        char *dbSeqData = tdbr->getData(dbId, thread_idx);
+                        size_t dbId = getTargetId(swResults[result].dbKey);
+                        if (dbId == SIZE_MAX) {
+                            Debug(Debug::ERROR) << "Target key " << swResults[result].dbKey
+                                                << " from SW result is missing in target database during realign.\n";
+                            EXIT(EXIT_FAILURE);
+                        }
+                        char *dbSeqData = getTargetData(dbId, thread_idx);
                         if (dbSeqData == NULL) {
                             Debug(Debug::ERROR) << "Sequence " << swResults[result].dbKey <<" is required in the prefiltering, but is not contained in the target sequence database!\nPlease check your database.\n";
                             EXIT(EXIT_FAILURE);
                         }
-                        dbSeq.mapSequence(dbId, swResults[result].dbKey, dbSeqData, tdbr->getSeqLen(dbId));
+                        dbSeq.mapSequence(dbId, swResults[result].dbKey, dbSeqData, getTargetSeqLen(dbId));
 
                         // recompute alignment boundaries (without changing evalue)
                         const bool isIdentity = (queryDbKey == swResults[result].dbKey && (includeIdentity || sameQTDB)) ? true : false;
@@ -443,9 +535,14 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
 
                 if (lcaAlign == true && swRealignResults.size() > 0) {
                     Matcher::result_t& topHit = swRealignResults[0];
-                    const unsigned int topHitKey = topHit.dbKey;
-                    size_t dbId = tdbr->getId(topHitKey);
-                    char *qSeqData = tdbr->getData(dbId, thread_idx);
+                    const size_t topHitKey = topHit.dbKey;
+                    size_t dbId = getTargetId(topHitKey);
+                    if (dbId == SIZE_MAX) {
+                        Debug(Debug::ERROR) << "Target key " << topHitKey
+                                            << " from top hit is missing in target database during lca realign.\n";
+                        EXIT(EXIT_FAILURE);
+                    }
+                    char *qSeqData = getTargetData(dbId, thread_idx);
                     if (qSeqData == NULL) {
                         Debug(Debug::ERROR) << "Sequence " << topHitKey << " is required in the prefiltering, but is not contained in the target sequence database!\nPlease check your database.\n";
                         EXIT(EXIT_FAILURE);
@@ -460,7 +557,7 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
                     unsigned int rejected = 0;
                     while (*data != '\0' && rejected < maxReject) {
                         Util::parseKey(data, buffer);
-                        const unsigned int dbKey = (unsigned int) strtoul(buffer, NULL, 10);
+                        const size_t dbKey = strtoull(buffer, NULL, 10);
 //                        size_t elements = Util::getWordsOfLine(data, words, 10);
 //                        short diagonal = 0;
 //                        bool isReverse = false;
@@ -472,13 +569,18 @@ void Alignment::run(const std::string &outDB, const std::string &outDBIndex, con
 //                        }
                         data = Util::skipLine(data);
 
-                        dbId = tdbr->getId(dbKey);
-                        char* dbSeqData = tdbr->getData(dbId, thread_idx);
+                        dbId = getTargetId(dbKey);
+                        if (dbId == SIZE_MAX) {
+                            Debug(Debug::ERROR) << "Target key " << dbKey
+                                                << " from prefilter result is missing in target database during lca realign.\n";
+                            EXIT(EXIT_FAILURE);
+                        }
+                        char* dbSeqData = getTargetData(dbId, thread_idx);
                         if (dbSeqData == NULL) {
                             Debug(Debug::ERROR) << "Sequence " << dbKey << " is required in the prefiltering, but is not contained in the target sequence database!\nPlease check your database.\n";
                             EXIT(EXIT_FAILURE);
                         }
-                        dbSeq.mapSequence(dbId, dbKey, dbSeqData, tdbr->getSeqLen(dbId));
+                        dbSeq.mapSequence(dbId, dbKey, dbSeqData, getTargetSeqLen(dbId));
 
                         Matcher::result_t res = realigner->getSWResult(&dbSeq, INT_MAX, false, covMode, realignCov, topHitEval, lcaSwMode, seqIdMode, false);
 
@@ -566,7 +668,7 @@ bool Alignment::checkCriteria(Matcher::result_t &res, bool isIdentity, double ev
     }
 }
 
-void Alignment::computeAlternativeAlignment(unsigned int queryDbKey, Sequence &dbSeq, std::vector<Matcher::result_t> &swResults,
+void Alignment::computeAlternativeAlignment(size_t queryDbKey, Sequence &dbSeq, std::vector<Matcher::result_t> &swResults,
                                             Matcher &matcher, float covThr, float evalThr, int swMode, int thread_idx) {
     const unsigned char xIndex = m->aa2num[static_cast<int>('X')];
     const size_t firstItResSize = swResults.size();
@@ -575,14 +677,14 @@ void Alignment::computeAlternativeAlignment(unsigned int queryDbKey, Sequence &d
         if (isIdentity == true) {
             continue;
         }
-        size_t dbId = tdbr->getId(swResults[i].dbKey);
-        char *dbSeqData = tdbr->getData(dbId, thread_idx);
+        size_t dbId = getTargetId(swResults[i].dbKey);
+        char *dbSeqData = getTargetData(dbId, thread_idx);
         if (dbSeqData == NULL) {
             Debug(Debug::ERROR) << "Sequence " << swResults[i].dbKey << " is required in the prefiltering, but is not contained in the target sequence database!\nPlease check your database.\n";
             EXIT(EXIT_FAILURE);
         }
 
-        dbSeq.mapSequence(dbId, swResults[i].dbKey, dbSeqData, tdbr->getSeqLen(dbId));
+        dbSeq.mapSequence(dbId, swResults[i].dbKey, dbSeqData, getTargetSeqLen(dbId));
         for (int pos = swResults[i].dbStartPos; pos < swResults[i].dbEndPos; ++pos) {
             dbSeq.numSequence[pos] = xIndex;
         }

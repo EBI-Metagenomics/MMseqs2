@@ -99,8 +99,8 @@ int filterdb(int argc, const char **argv, const Command &command) {
     const bool shouldAddSelfMatch = par.includeIdentity;
     const ComparisonOperator compOperator = mapOperator(par.compOperator);
 
-    DBReader<unsigned int> reader(par.db1.c_str(), par.db1Index.c_str(), par.threads, DBReader<unsigned int>::USE_INDEX | DBReader<unsigned int>::USE_DATA);
-    reader.open(DBReader<unsigned int>::LINEAR_ACCCESS);
+    DBReader<size_t> reader(par.db1.c_str(), par.db1Index.c_str(), par.threads, DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+    reader.open(DBReader<size_t>::LINEAR_ACCCESS);
 
     DBWriter writer(par.db2.c_str(), par.db2Index.c_str(), par.threads, par.compressed, reader.getDbtype());
     writer.open();
@@ -289,7 +289,7 @@ int filterdb(int argc, const char **argv, const Command &command) {
             progress.updateProgress();
 
             char *data = reader.getData(id, thread_idx);
-            unsigned int queryKey = reader.getDbKey(id);
+            size_t queryKey = reader.getDbKey(id);
             size_t dataLength = reader.getEntryLen(id);
             int counter = 0;
 

@@ -14,47 +14,47 @@
 
 class ClusteringAlgorithms {
 public:
-    ClusteringAlgorithms(DBReader<unsigned int>* seqDbr, DBReader<unsigned int>* alnDbr, int threads,int scoretype, int maxiterations);
+    ClusteringAlgorithms(DBReader<size_t>* seqDbr, DBReader<size_t>* alnDbr, int threads,int scoretype, size_t maxiterations);
     ~ClusteringAlgorithms();
-    std::pair<unsigned int, unsigned int> * execute(int mode);
+    std::pair<size_t, size_t> * execute(int mode);
 private:
-    DBReader<unsigned int>* seqDbr;
+    DBReader<size_t>* seqDbr;
 
-    DBReader<unsigned int>* alnDbr;
+    DBReader<size_t>* alnDbr;
 
 
     int threads;
     int scoretype;
 //datastructures
-    unsigned int maxClustersize;
-    unsigned int dbSize;
+    size_t maxClustersize;
+    size_t dbSize;
     int * clustersizes;
-    unsigned int* sorted_clustersizes;
-    unsigned int* clusterid_to_arrayposition;
-    unsigned int* borders_of_set;
+    size_t* sorted_clustersizes;
+    size_t* clusterid_to_arrayposition;
+    size_t* borders_of_set;
 
 //methods
 
     void initClustersizes();
 
-    void removeClustersize(unsigned int clusterid);
+    void removeClustersize(size_t clusterid);
 
-    void decreaseClustersize(unsigned int clusterid);
+    void decreaseClustersize(size_t clusterid);
 //for connected component
-    int maxiterations;
+    size_t maxiterations;
 
 
-    void setCover(unsigned int **elementLookup, unsigned short ** elementScoreLookupTable,
-                  unsigned int *assignedcluster, short *bestscore, size_t *offsets);
+    void setCover(size_t **elementLookup, unsigned short ** elementScoreLookupTable,
+                  size_t *assignedcluster, short *bestscore, size_t *offsets);
 
-    void greedyIncremental(unsigned int **elementLookupTable, size_t *elementOffsets,
-                           size_t n, unsigned int *assignedcluster) ;
-
-
-    void greedyIncrementalLowMem(unsigned int *assignedcluster) ;
+    void greedyIncremental(size_t **elementLookupTable, size_t *elementOffsets,
+                           size_t n, size_t *assignedcluster) ;
 
 
-    void readInClusterData(unsigned int **elementLookupTable, unsigned int *&elements,
+    void greedyIncrementalLowMem(size_t *assignedcluster) ;
+
+
+    void readInClusterData(size_t **elementLookupTable, size_t *&elements,
                            unsigned short **scoreLookupTable, unsigned short *&scores,
                            size_t *elementOffsets, size_t totalElementCount)  ;
 

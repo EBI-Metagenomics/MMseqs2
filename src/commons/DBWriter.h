@@ -35,11 +35,11 @@ public:
 
     void writeStart(unsigned int thrIdx = 0);
     size_t writeAdd(const char* data, size_t dataSize, unsigned int thrIdx = 0);
-    void writeEnd(unsigned int key, unsigned int thrIdx = 0, bool addNullByte = true, bool addIndexEntry = true);
+    void writeEnd(size_t key, unsigned int thrIdx = 0, bool addNullByte = true, bool addIndexEntry = true);
 
-    void writeData(const char *data, size_t dataSize, unsigned int key, unsigned int threadIdx = 0, bool addNullByte = true, bool addIndexEntry = true);
+    void writeData(const char *data, size_t dataSize, size_t key, unsigned int threadIdx = 0, bool addNullByte = true, bool addIndexEntry = true);
 
-    static size_t indexToBuffer(char *buff1, unsigned int key, size_t offsetStart, size_t len);
+    static size_t indexToBuffer(char *buff1, size_t key, size_t offsetStart, size_t len);
 
     void alignToPageSize(int thrIdx = 0);
 
@@ -49,7 +49,7 @@ public:
                              const std::vector<std::pair<std::string, std::string>> &files,
                              bool lexicographicOrder = false);
 
-    void writeIndexEntry(unsigned int key, size_t offset, size_t length, unsigned int thrIdx);
+    void writeIndexEntry(size_t key, size_t offset, size_t length, unsigned int thrIdx);
 
     static void writeDbtypeFile(const char* path, int dbtype, bool isCompressed);
 

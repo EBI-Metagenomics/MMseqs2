@@ -200,7 +200,7 @@ std::pair<const char *, unsigned int> Sequence::parseSpacedPattern(unsigned int 
     return std::make_pair<const char *, unsigned int>((const char *) pattern, spacedKmerPattern.size());
 }
 
-void Sequence::mapSequence(size_t id, unsigned int dbKey, const char *sequence, unsigned int seqLen) {
+void Sequence::mapSequence(size_t id, size_t dbKey, const char *sequence, unsigned int seqLen) {
     this->id = id;
     this->dbKey = dbKey;
     this->seqData = sequence;
@@ -216,7 +216,7 @@ void Sequence::mapSequence(size_t id, unsigned int dbKey, const char *sequence, 
 
 }
 
-void Sequence::mapSequence(size_t id, unsigned int dbKey, std::pair<const unsigned char *,const unsigned int> data){
+void Sequence::mapSequence(size_t id, size_t dbKey, std::pair<const unsigned char *,const unsigned int> data){
     this->id = id;
     this->dbKey = dbKey;
     if (Parameters::isEqualDbtype(this->seqType, Parameters::DBTYPE_AMINO_ACIDS)

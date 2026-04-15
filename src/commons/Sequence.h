@@ -80,10 +80,10 @@ public:
     ~Sequence();
 
     // Map char -> int
-    void mapSequence(size_t id, unsigned int dbKey, const char *seq, unsigned int seqLen);
+    void mapSequence(size_t id, size_t dbKey, const char *seq, unsigned int seqLen);
 
     // map sequence from SequenceLookup
-    void mapSequence(size_t id, unsigned int dbKey, std::pair<const unsigned char *, const unsigned int> data);
+    void mapSequence(size_t id, size_t dbKey, std::pair<const unsigned char *, const unsigned int> data);
 
     // map profile HMM, *data points to start position of Profile
     void mapProfile(const char *profileData, unsigned int seqLen);
@@ -424,7 +424,7 @@ public:
 
     int getCurrentPosition() { return currItPos; }
 
-    unsigned int getDbKey() { return dbKey; }
+    size_t getDbKey() { return dbKey; }
 
     int getSeqType() { return seqType; }
 
@@ -539,7 +539,7 @@ private:
     void nextProfileKmer();
 
     size_t id;
-    unsigned int dbKey;
+    size_t dbKey;
     const char *seqData;
 
     // current iterator position

@@ -57,7 +57,7 @@ KmerPosition<T> *initKmerPositionMemory(size_t size) {
 
 
 template <int TYPE, typename T>
-std::pair<size_t, size_t> fillKmerPositionArray(KmerPosition<T> * kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+std::pair<size_t, size_t> fillKmerPositionArray(KmerPosition<T> * kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                 Parameters & par, BaseMatrix * subMat, bool hashWholeSequence,
                                                 size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution){
     size_t offset = 0;
@@ -123,7 +123,7 @@ std::pair<size_t, size_t> fillKmerPositionArray(KmerPosition<T> * kmerArray, siz
                     masker->maskSequence(seq, par.maskMode,  par.maskProb, par.maskLowerCaseMode, par.maskNrepeats);
                 }
                 size_t seqKmerCount = 0;
-                unsigned int seqId = seq.getDbKey();
+                size_t seqId = seq.getDbKey();
                 while (seq.hasNextKmer()) {
                     unsigned char *kmer = (unsigned char*) seq.nextKmer();
                     if(seq.kmerContainsX()){
@@ -370,7 +370,6 @@ std::pair<size_t, size_t> fillKmerPositionArray(KmerPosition<T> * kmerArray, siz
     return std::make_pair(offset, longestKmer);
 }
 
-
 template <int TYPE, typename T>
 void swapCenterSequence(KmerPosition<T> *hashSeqPair, size_t splitKmerCount, SequenceWeights &seqWeights) {
 
@@ -425,7 +424,7 @@ template void swapCenterSequence<1, int>(KmerPosition<int> *kmers, size_t splitK
 
 template <typename T>
 KmerPosition<T> * doComputation(size_t totalKmers, size_t hashStartRange, size_t hashEndRange, std::string splitFile,
-                                DBReader<unsigned int> & seqDbr, Parameters & par, BaseMatrix  * subMat) {
+                                DBReader<size_t> & seqDbr, Parameters & par, BaseMatrix  * subMat) {
 
     KmerPosition<T> * hashSeqPair = initKmerPositionMemory<T>(totalKmers);
     size_t elementsToSort;
@@ -640,7 +639,7 @@ void setLinearFilterDefault(Parameters *p) {
 }
 
 
-size_t computeKmerCount(DBReader<unsigned int> &reader, size_t KMER_SIZE, size_t chooseTopKmer, float chooseTopKmerScale) {
+size_t computeKmerCount(DBReader<size_t> &reader, size_t KMER_SIZE, size_t chooseTopKmer, float chooseTopKmerScale) {
     size_t totalKmers = 0;
     for(size_t id = 0; id < reader.getSize(); id++ ){
         int seqLen = static_cast<int>(reader.getSeqLen(id));
@@ -658,7 +657,7 @@ size_t computeMemoryNeededLinearfilter(size_t totalKmer) {
 
 
 template <typename T>
-int kmermatcherInner(Parameters& par, DBReader<unsigned int>& seqDbr) {
+int kmermatcherInner(Parameters& par, DBReader<size_t>& seqDbr) {
 
     int querySeqType = seqDbr.getDbtype();
     BaseMatrix *subMat;
@@ -739,8 +738,7 @@ int kmermatcherInner(Parameters& par, DBReader<unsigned int>& seqDbr) {
     }
 #endif
     if(mpiRank == 0){
-        std::vector<char> repSequence(seqDbr.getLastKey()+1);
-        std::fill(repSequence.begin(), repSequence.end(), false);
+        std::unordered_set<size_t> repSequence;
         // write result
         DBWriter dbw(par.db2.c_str(), par.db2Index.c_str(), 1, par.compressed,
                      (Parameters::isEqualDbtype(seqDbr.getDbtype(), Parameters::DBTYPE_NUCLEOTIDES)) ? Parameters::DBTYPE_PREFILTER_REV_RES : Parameters::DBTYPE_PREFILTER_RES );
@@ -778,8 +776,8 @@ int kmermatcherInner(Parameters& par, DBReader<unsigned int>& seqDbr) {
 #pragma omp for
             for (size_t id = 0; id < seqDbr.getSize(); id++) {
                 char buffer[100];
-                unsigned int dbKey = seqDbr.getDbKey(id);
-                if (repSequence[dbKey] == false) {
+                size_t dbKey = seqDbr.getDbKey(id);
+                if (repSequence.count(dbKey) == 0) {
                     hit_t h;
                     h.prefScore = 0;
                     h.diagonal = 0;
@@ -801,7 +799,7 @@ int kmermatcherInner(Parameters& par, DBReader<unsigned int>& seqDbr) {
 }
 
 template <typename T>
-std::vector<std::pair<size_t, size_t>> setupKmerSplits(Parameters &par, BaseMatrix * subMat, DBReader<unsigned int> &seqDbr, size_t totalKmers, size_t splits){
+std::vector<std::pair<size_t, size_t>> setupKmerSplits(Parameters &par, BaseMatrix * subMat, DBReader<size_t> &seqDbr, size_t totalKmers, size_t splits){
     std::vector<std::pair<size_t, size_t>> hashRanges;
     if (splits > 1) {
         Debug(Debug::INFO) << "Not enough memory to process at once need to split\n";
@@ -851,9 +849,9 @@ int kmermatcher(int argc, const char **argv, const Command &command) {
     setLinearFilterDefault(&par);
     par.parseParameters(argc, argv, command, true, 0, MMseqsParameter::COMMAND_CLUSTLINEAR);
 
-    DBReader<unsigned int> seqDbr(par.db1.c_str(), par.db1Index.c_str(), par.threads,
-                                  DBReader<unsigned int>::USE_INDEX | DBReader<unsigned int>::USE_DATA);
-    seqDbr.open(DBReader<unsigned int>::NOSORT);
+    DBReader<size_t> seqDbr(par.db1.c_str(), par.db1Index.c_str(), par.threads,
+                                  DBReader<size_t>::USE_INDEX | DBReader<size_t>::USE_DATA);
+    seqDbr.open(DBReader<size_t>::NOSORT);
     int querySeqType = seqDbr.getDbtype();
 
     setKmerLengthAndAlphabet(par, seqDbr.getAminoAcidDBSize(), querySeqType);
@@ -876,7 +874,7 @@ int kmermatcher(int argc, const char **argv, const Command &command) {
 template <int TYPE, typename T>
 void writeKmerMatcherResult(DBWriter & dbw,
                             KmerPosition<T> *hashSeqPair, size_t totalKmers,
-                            std::vector<char> &repSequence, size_t threads) {
+                            std::unordered_set<size_t> &repSequence, size_t threads) {
     std::vector<size_t> threadOffsets;
     size_t splitSize = totalKmers/threads;
     threadOffsets.push_back(0);
@@ -917,11 +915,11 @@ void writeKmerMatcherResult(DBWriter & dbw,
             }
             if(repSeqId != currKmer) {
                 if (writeSets > 0) {
-                    repSequence[repSeqId] = true;
+                    repSequence.insert(repSeqId);
                     dbw.writeData(prefResultsOutString.c_str(), prefResultsOutString.length(), repSeqId, thread);
                 }else{
                     if(repSeqId != SIZE_T_MAX) {
-                        repSequence[repSeqId] = false;
+                        repSequence.erase(repSeqId);
                     }
                 }
                 lastTargetId = SIZE_T_MAX;
@@ -935,7 +933,7 @@ void writeKmerMatcherResult(DBWriter & dbw,
                 // TODO: error handling for len
                 prefResultsOutString.append(buffer, len);
             }
-            unsigned int targetId = hashSeqPair[kmerPos].id;
+            size_t targetId = hashSeqPair[kmerPos].id;
             T diagonal = hashSeqPair[kmerPos].pos;
             size_t kmerOffset = 0;
             T prevDiagonal = diagonal;
@@ -980,11 +978,11 @@ void writeKmerMatcherResult(DBWriter & dbw,
             writeSets++;
         }
         if (writeSets > 0) {
-            repSequence[repSeqId] = true;
+            repSequence.insert(repSeqId);
             dbw.writeData(prefResultsOutString.c_str(), prefResultsOutString.length(), repSeqId, thread);
         }else{
             if(repSeqId != SIZE_T_MAX) {
-                repSequence[repSeqId] = false;
+                repSequence.erase(repSeqId);
             }
         }
     }
@@ -995,9 +993,9 @@ size_t queueNextEntry(KmerPositionQueue &queue, int file, size_t offsetPos, T *e
     if(offsetPos + 1 >= entrySize){
         return offsetPos;
     }
-    unsigned int repSeqId = entries[offsetPos].seqId;
+    size_t repSeqId = entries[offsetPos].seqId;
     size_t pos = 0;
-    while(entries[offsetPos + pos].seqId != UINT_MAX){
+    while(entries[offsetPos + pos].seqId != SIZE_MAX){
         if(TYPE == Parameters::DBTYPE_NUCLEOTIDES){
             queue.push(FileKmerPosition(repSeqId, entries[offsetPos+pos].seqId, entries[offsetPos+pos].diagonal, entries[offsetPos+pos].score, entries[offsetPos+pos].getRev(), file));
         }else{
@@ -1005,7 +1003,7 @@ size_t queueNextEntry(KmerPositionQueue &queue, int file, size_t offsetPos, T *e
         }
         pos++;
     }
-    queue.push(FileKmerPosition(repSeqId, UINT_MAX, 0, 0, file));
+    queue.push(FileKmerPosition(repSeqId, SIZE_MAX, 0, 0, file));
     pos++;
     return offsetPos+pos;
 }
@@ -1013,7 +1011,7 @@ size_t queueNextEntry(KmerPositionQueue &queue, int file, size_t offsetPos, T *e
 template <int TYPE, typename T>
 void mergeKmerFilesAndOutput(DBWriter & dbw,
                              std::vector<std::string> tmpFiles,
-                             std::vector<char> &repSequence) {
+                             std::unordered_set<size_t> &repSequence) {
     Debug(Debug::INFO) << "Merge splits ... ";
 
     const int fileCnt = tmpFiles.size();
@@ -1051,8 +1049,8 @@ void mergeKmerFilesAndOutput(DBWriter & dbw,
     prefResultsOutString.reserve(100000000);
     char buffer[100];
     FileKmerPosition res;
-    bool hasRepSeq =  repSequence.size()>0;
-    unsigned int currRepSeq = UINT_MAX;
+    bool hasRepSeq = true;
+    size_t currRepSeq = SIZE_MAX;
     if(queue.empty() == false){
         res = queue.top();
         currRepSeq = res.repSeq;
@@ -1076,16 +1074,16 @@ void mergeKmerFilesAndOutput(DBWriter & dbw,
     while(queue.empty() == false) {
         res = queue.top();
         queue.pop();
-        if(res.id == UINT_MAX) {
+        if(res.id == SIZE_MAX) {
             offsetPos[res.file] = queueNextEntry<TYPE,T>(queue, res.file, offsetPos[res.file],
                                                          entries[res.file], entrySizes[res.file]);
             dbw.writeData(prefResultsOutString.c_str(), prefResultsOutString.length(), res.repSeq, 0);
             if(hasRepSeq){
-                repSequence[res.repSeq]=true;
+                repSequence.insert(res.repSeq);
             }
             prefResultsOutString.clear();
             // skipe UINT MAX entries
-            while(queue.empty() == false && queue.top().id==UINT_MAX) {
+            while(queue.empty() == false && queue.top().id==SIZE_MAX) {
                 res = queue.top();
                 queue.pop();
                 offsetPos[res.file] = queueNextEntry<TYPE,T>(queue, res.file, offsetPos[res.file],
@@ -1117,8 +1115,8 @@ void mergeKmerFilesAndOutput(DBWriter & dbw,
         int bestRevertMask = 0;
         short bestDiagonal = res.pos;
         int topScore = 0;
-        unsigned int hitId;
-        unsigned int prevHitId;
+        size_t hitId;
+        size_t prevHitId;
         int diagonalScore = 0;
         short prevDiagonal = res.pos;
         do {
@@ -1139,10 +1137,10 @@ void mergeKmerFilesAndOutput(DBWriter & dbw,
                     queue.push(res);
                 }
             }else{
-                hitId = UINT_MAX;
+                hitId = SIZE_MAX;
             }
 
-        } while(hitId == prevHitId && res.repSeq == currRepSeq && hitId != UINT_MAX);
+        } while(hitId == prevHitId && res.repSeq == currRepSeq && hitId != SIZE_MAX);
 
         hit_t h;
         h.seqId = prevHitId;
@@ -1185,7 +1183,7 @@ void writeKmersToDisk(std::string tmpFile, KmerPosition<seqLenType> *hashSeqPair
     size_t elemenetCnt = 0;
     T writeBuffer[BUFFER_SIZE];
     T nullEntry;
-    nullEntry.seqId=UINT_MAX;
+    nullEntry.seqId=SIZE_MAX;
     nullEntry.diagonal=0;
     for(size_t kmerPos = 0; kmerPos < totalKmers && hashSeqPair[kmerPos].kmer != SIZE_T_MAX; kmerPos++){
         size_t currKmer=hashSeqPair[kmerPos].kmer;
@@ -1213,7 +1211,7 @@ void writeKmersToDisk(std::string tmpFile, KmerPosition<seqLenType> *hashSeqPair
             bufferPos++;
         }
 
-        unsigned int targetId = hashSeqPair[kmerPos].id;
+        size_t targetId = hashSeqPair[kmerPos].id;
         seqLenType diagonal = hashSeqPair[kmerPos].pos;
         int forward = 0;
         int reverse = 0;
@@ -1294,26 +1292,25 @@ void setKmerLengthAndAlphabet(Parameters &parameters, size_t aaDbSize, int seqTy
     }
 }
 
-template std::pair<size_t, size_t>  fillKmerPositionArray<0, short>(KmerPosition<short> * kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+template std::pair<size_t, size_t>  fillKmerPositionArray<0, short>(KmerPosition<short> * kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                                     Parameters & par, BaseMatrix * subMat, bool hashWholeSequence, size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution);
-template std::pair<size_t, size_t>  fillKmerPositionArray<1, short>(KmerPosition<short> * kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+template std::pair<size_t, size_t>  fillKmerPositionArray<1, short>(KmerPosition<short> * kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                                     Parameters & par, BaseMatrix * subMat, bool hashWholeSequence, size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution);
-template std::pair<size_t, size_t>  fillKmerPositionArray<2, short>(KmerPosition<short> * kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+template std::pair<size_t, size_t>  fillKmerPositionArray<2, short>(KmerPosition<short> * kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                                     Parameters & par, BaseMatrix * subMat, bool hashWholeSequence, size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution);
-template std::pair<size_t, size_t>  fillKmerPositionArray<0, int>(KmerPosition<int> * kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+template std::pair<size_t, size_t>  fillKmerPositionArray<0, int>(KmerPosition<int> * kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                                   Parameters & par, BaseMatrix * subMat, bool hashWholeSequence, size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution);
-template std::pair<size_t, size_t>  fillKmerPositionArray<1, int>(KmerPosition <int>* kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+template std::pair<size_t, size_t>  fillKmerPositionArray<1, int>(KmerPosition <int>* kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                                   Parameters & par, BaseMatrix * subMat, bool hashWholeSequence, size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution);
-template std::pair<size_t, size_t>  fillKmerPositionArray<2, int>(KmerPosition< int> * kmerArray, size_t kmerArraySize, DBReader<unsigned int> &seqDbr,
+template std::pair<size_t, size_t>  fillKmerPositionArray<2, int>(KmerPosition< int> * kmerArray, size_t kmerArraySize, DBReader<size_t> &seqDbr,
                                                                   Parameters & par, BaseMatrix * subMat, bool hashWholeSequence, size_t hashStartRange, size_t hashEndRange, size_t * hashDistribution);
-
 template KmerPosition<short> *initKmerPositionMemory(size_t size);
 template KmerPosition<int> *initKmerPositionMemory(size_t size);
 
 template size_t computeMemoryNeededLinearfilter<short>(size_t totalKmer);
 template size_t computeMemoryNeededLinearfilter<int>(size_t totalKmer);
 
-template std::vector<std::pair<size_t, size_t>>  setupKmerSplits<short>(Parameters &par, BaseMatrix * subMat, DBReader<unsigned int> &seqDbr, size_t totalKmers, size_t splits);
-template std::vector<std::pair<size_t, size_t>>  setupKmerSplits<int>(Parameters &par, BaseMatrix * subMat, DBReader<unsigned int> &seqDbr, size_t totalKmers, size_t splits);
+template std::vector<std::pair<size_t, size_t>>  setupKmerSplits<short>(Parameters &par, BaseMatrix * subMat, DBReader<size_t> &seqDbr, size_t totalKmers, size_t splits);
+template std::vector<std::pair<size_t, size_t>>  setupKmerSplits<int>(Parameters &par, BaseMatrix * subMat, DBReader<size_t> &seqDbr, size_t totalKmers, size_t splits);
 
 #undef SIZE_T_MAX

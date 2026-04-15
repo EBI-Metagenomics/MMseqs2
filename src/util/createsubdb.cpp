@@ -6,13 +6,13 @@
 #include "Util.h"
 
 #include <climits>
-
 int createsubdb(int argc, const char **argv, const Command& command) {
     Parameters& par = Parameters::getInstance();
     par.parseParameters(argc, argv, command, true, 0, 0);
 
     FILE *orderFile = NULL;
-    if (FileUtil::fileExists(par.db1Index.c_str())) {
+    const bool orderUsesDbIndex = FileUtil::fileExists(par.db1Index.c_str());
+    if (orderUsesDbIndex) {
         orderFile = fopen(par.db1Index.c_str(), "r");
     } else {
         if(FileUtil::fileExists(par.db1.c_str())){
@@ -24,13 +24,20 @@ int createsubdb(int argc, const char **argv, const Command& command) {
     }
 
     const bool lookupMode = par.dbIdMode == Parameters::ID_MODE_LOOKUP;
-    int dbMode = DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA;
+    int dbMode = DBReader<size_t>::USE_INDEX|DBReader<size_t>::USE_DATA;
     if (lookupMode) {
-        dbMode |= DBReader<unsigned int>::USE_LOOKUP_REV;
+        dbMode |= DBReader<size_t>::USE_LOOKUP_REV;
     }
-    DBReader<unsigned int> reader(par.db2.c_str(), par.db2Index.c_str(), 1, dbMode);
-    reader.open(DBReader<unsigned int>::NOSORT);
+    DBReader<size_t> reader(par.db2.c_str(), par.db2Index.c_str(), 1, dbMode);
+    reader.open(DBReader<size_t>::NOSORT);
     const bool isCompressed = reader.isCompressed();
+
+    const bool preserveMissingResultEntries =
+            (Parameters::isEqualDbtype(reader.getDbtype(), Parameters::DBTYPE_PREFILTER_RES)
+             || Parameters::isEqualDbtype(reader.getDbtype(), Parameters::DBTYPE_PREFILTER_REV_RES)
+             || Parameters::isEqualDbtype(reader.getDbtype(), Parameters::DBTYPE_ALIGNMENT_RES)
+             || Parameters::isEqualDbtype(reader.getDbtype(), Parameters::DBTYPE_CLUSTER_RES));
+    const bool useSoftMode = (par.subDbMode == Parameters::SUBDB_MODE_SOFT) && (preserveMissingResultEntries == false);
 
     DBWriter writer(par.db3.c_str(), par.db3Index.c_str(), 1, 0, Parameters::DBTYPE_OMIT_FILE);
     writer.open();
@@ -38,11 +45,13 @@ int createsubdb(int argc, const char **argv, const Command& command) {
     char *line = NULL;
     size_t len = 0;
     char dbKey[256];
-    unsigned int prevKey = 0;
+    size_t prevKey = 0;
     bool isOrdered = true;
     while (getline(&line, &len, orderFile) != -1) {
         Util::parseKey(line, dbKey);
-        unsigned int key;
+        size_t key;
+        size_t outputKey;
+        size_t id = SIZE_MAX;
         if (lookupMode) {
             size_t lookupId = reader.getLookupIdByAccession(dbKey);
             if (lookupId == SIZE_MAX) {
@@ -50,19 +59,33 @@ int createsubdb(int argc, const char **argv, const Command& command) {
                 continue;
             }
             key = reader.getLookupKey(lookupId);
+            outputKey = key;
+            id = reader.getId(key);
         } else {
-            key = Util::fast_atoi<unsigned int>(dbKey);
+            key = Util::fast_atoi<size_t>(dbKey);
+            if (useSoftMode && orderUsesDbIndex == false && key < reader.getSize()) {
+                id = key;
+                outputKey = reader.getDbKey(id);
+            } else {
+                outputKey = key;
+                id = reader.getId(key);
+            }
         }
 
-        isOrdered &= (prevKey <= key);
-        prevKey = key;
-        const size_t id = reader.getId(key);
-        if (id >= UINT_MAX) {
-            Debug(Debug::WARNING) << "Key " << dbKey << " not found in database\n";
-            continue;
+        isOrdered &= (prevKey <= outputKey);
+        prevKey = outputKey;
+        if (id == SIZE_MAX) {
+            if (preserveMissingResultEntries) {
+                writer.writeData("", 0, outputKey, 0, true, false);
+                writer.writeIndexEntry(outputKey, writer.getStart(0), 1, 0);
+                continue;
+            } else {
+                Debug(Debug::WARNING) << "Key " << dbKey << " not found in database\n";
+                continue;
+            }
         }
-        if (par.subDbMode == Parameters::SUBDB_MODE_SOFT) {
-            writer.writeIndexEntry(key, reader.getOffset(id), reader.getEntryLen(id), 0);
+        if (useSoftMode) {
+            writer.writeIndexEntry(outputKey, reader.getOffset(id), reader.getEntryLen(id), 0);
         } else {
             char* data = reader.getDataUncompressed(id);
             size_t originalLength = reader.getEntryLen(id);
@@ -71,12 +94,12 @@ int createsubdb(int argc, const char **argv, const Command& command) {
             if (isCompressed) {
                 // copy also the null byte since it contains the information if compressed or not
                 entryLength = *(reinterpret_cast<unsigned int *>(data)) + sizeof(unsigned int) + 1;
-                writer.writeData(data, entryLength, key, 0, false, false);
+                writer.writeData(data, entryLength, outputKey, 0, false, false);
             } else {
-                writer.writeData(data, entryLength, key, 0, true, false);
+                writer.writeData(data, entryLength, outputKey, 0, true, false);
             }
             // do not write null byte since
-            writer.writeIndexEntry(key, writer.getStart(0), originalLength, 0);
+            writer.writeIndexEntry(outputKey, writer.getStart(0), originalLength, 0);
         }
     }
     // merge any kind of sequence database
@@ -84,11 +107,11 @@ int createsubdb(int argc, const char **argv, const Command& command) {
                              || Parameters::isEqualDbtype(reader.getDbtype(), Parameters::DBTYPE_AMINO_ACIDS)
                              || Parameters::isEqualDbtype(reader.getDbtype(), Parameters::DBTYPE_NUCLEOTIDES);
     writer.close(shouldMerge, !isOrdered);
-    if (par.subDbMode == Parameters::SUBDB_MODE_SOFT) {
-        DBReader<unsigned int>::softlinkDb(par.db2, par.db3, DBFiles::DATA);
+    if (useSoftMode) {
+        DBReader<size_t>::softlinkDb(par.db2, par.db3, DBFiles::DATA);
     }
     DBWriter::writeDbtypeFile(par.db3.c_str(), reader.getDbtype(), isCompressed);
-    DBReader<unsigned int>::softlinkDb(par.db2, par.db3, DBFiles::SEQUENCE_ANCILLARY);
+    DBReader<size_t>::softlinkDb(par.db2, par.db3, DBFiles::SEQUENCE_ANCILLARY);
 
     free(line);
     reader.close();

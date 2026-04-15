@@ -584,7 +584,7 @@ public:
     std::string indexDbsuffix;
 
     // createdb
-    int identifierOffset;
+    size_t identifierOffset;
     int dbType;
     int createdbMode;
     bool shuffleDatabase;

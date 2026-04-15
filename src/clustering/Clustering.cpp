@@ -10,18 +10,18 @@ Clustering::Clustering(const std::string &seqDB, const std::string &seqDBIndex,
                        const std::string &alnDB, const std::string &alnDBIndex,
                        const std::string &outDB, const std::string &outDBIndex,
                        const std::string &sequenceWeightFile,
-                       unsigned int maxIteration, int similarityScoreType, int threads, int compressed) : maxIteration(maxIteration),
+                       size_t maxIteration, int similarityScoreType, int threads, int compressed) : maxIteration(maxIteration),
                                                                similarityScoreType(similarityScoreType),
                                                                threads(threads),
                                                                compressed(compressed),
                                                                outDB(outDB),
                                                                outDBIndex(outDBIndex) {
 
-    seqDbr = new DBReader<unsigned int>(seqDB.c_str(), seqDBIndex.c_str(), threads, DBReader<unsigned int>::USE_INDEX);
+    seqDbr = new DBReader<size_t>(seqDB.c_str(), seqDBIndex.c_str(), threads, DBReader<size_t>::USE_INDEX);
 
     if (!sequenceWeightFile.empty()) {
 
-        seqDbr->open(DBReader<unsigned int>::SORT_BY_ID);
+        seqDbr->open(DBReader<size_t>::SORT_BY_ID);
 
         SequenceWeights *sequenceWeights = new SequenceWeights(sequenceWeightFile.c_str());
         float *localid2weight = new float[seqDbr->getSize()];
@@ -34,10 +34,10 @@ Clustering::Clustering(const std::string &seqDB, const std::string &seqDBIndex,
         delete sequenceWeights;
 
     } else
-        seqDbr->open(DBReader<unsigned int>::SORT_BY_LENGTH);
+        seqDbr->open(DBReader<size_t>::SORT_BY_LENGTH);
 
-    alnDbr = new DBReader<unsigned int>(alnDB.c_str(), alnDBIndex.c_str(), threads, DBReader<unsigned int>::USE_DATA|DBReader<unsigned int>::USE_INDEX);
-    alnDbr->open(DBReader<unsigned int>::NOSORT);
+    alnDbr = new DBReader<size_t>(alnDB.c_str(), alnDBIndex.c_str(), threads, DBReader<size_t>::USE_DATA|DBReader<size_t>::USE_INDEX);
+    alnDbr->open(DBReader<size_t>::NOSORT);
 
 }
 
@@ -52,7 +52,7 @@ void Clustering::run(int mode) {
     DBWriter *dbw = new DBWriter(outDB.c_str(), outDBIndex.c_str(), 1, compressed, Parameters::DBTYPE_CLUSTER_RES);
     dbw->open();
 
-    std::pair<unsigned int, unsigned int> * ret;
+    std::pair<size_t, size_t> * ret;
     ClusteringAlgorithms *algorithm = new ClusteringAlgorithms(seqDbr, alnDbr,
                                                                threads, similarityScoreType,
                                                                maxIteration);
@@ -100,33 +100,33 @@ void Clustering::run(int mode) {
 
 }
 
-void Clustering::writeData(DBWriter *dbw, const std::pair<unsigned int, unsigned int> * ret, size_t dbSize) {
+void Clustering::writeData(DBWriter *dbw, const std::pair<size_t, size_t> * ret, size_t dbSize) {
     std::string resultStr;
     resultStr.reserve(1024*1024*1024);
     char buffer[32];
-    unsigned int prevRepresentativeKey = UINT_MAX;
+    size_t prevRepresentativeKey = SIZE_MAX;
     for(size_t i = 0; i < dbSize; i++){
-        unsigned int currRepresentativeKey = ret[i].first;
+        size_t currRepresentativeKey = ret[i].first;
         // write query key first
         if(prevRepresentativeKey != currRepresentativeKey) {
-            if(prevRepresentativeKey != UINT_MAX){ // skip first
+            if(prevRepresentativeKey != SIZE_MAX){ // skip first
                 dbw->writeData(resultStr.c_str(), resultStr.length(), prevRepresentativeKey);
             }
             resultStr.clear();
-            char *outpos = Itoa::u32toa_sse2(currRepresentativeKey, buffer);
+            char *outpos = Itoa::u64toa_sse2(static_cast<uint64_t>(currRepresentativeKey), buffer);
             resultStr.append(buffer, (outpos - buffer - 1));
             resultStr.push_back('\n');
         }
-        unsigned int memberKey = ret[i].second;
+        size_t memberKey = ret[i].second;
         if(memberKey != currRepresentativeKey){
-            char * outpos = Itoa::u32toa_sse2(memberKey, buffer);
+            char * outpos = Itoa::u64toa_sse2(static_cast<uint64_t>(memberKey), buffer);
             resultStr.append(buffer, (outpos - buffer - 1) );
             resultStr.push_back('\n');
         }
 
         prevRepresentativeKey = currRepresentativeKey;
     }
-    if(prevRepresentativeKey != UINT_MAX){
+    if(prevRepresentativeKey != SIZE_MAX){
         dbw->writeData(resultStr.c_str(), resultStr.length(), prevRepresentativeKey);
     }
 }

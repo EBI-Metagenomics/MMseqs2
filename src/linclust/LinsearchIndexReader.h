@@ -6,13 +6,13 @@
 
 struct FileKmer {
     size_t kmer;
-    unsigned int id;
-    unsigned int file;
+    size_t id;
+    size_t file;
     unsigned short seqLen;
     short pos;
     bool reverse;
     FileKmer(){}
-    FileKmer(size_t kmer, unsigned int id, short pos, short seqLen, bool reverse, unsigned int file):
+    FileKmer(size_t kmer, size_t id, short pos, short seqLen, bool reverse, size_t file):
             kmer(kmer), id(id), file(file), seqLen(seqLen),  pos(pos), reverse(reverse) {}
 
 };

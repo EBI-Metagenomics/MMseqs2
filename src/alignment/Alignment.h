@@ -1,11 +1,11 @@
 #ifndef ALIGNMENT_H
 #define ALIGNMENT_H
 
-#include "IndexReader.h"
 #include "DBReader.h"
 #include "Parameters.h"
 #include "BaseMatrix.h"
 #include "Matcher.h"
+#include "IndexReader.h"
 
 class Alignment {
 public:
@@ -110,19 +110,36 @@ private:
     // needed for realignment
     BaseMatrix *realign_m;
 
-    DBReader<unsigned int> *qdbr;
-    IndexReader * qDbrIdx;
+    DBReader<size_t> *qdbr;
 
-    DBReader<unsigned int> *tdbr;
-    IndexReader * tDbrIdx;
+    DBReader<size_t> *tdbr;
 
-    DBReader<unsigned int> *prefdbr;
+    DBReader<size_t> *prefdbr;
+
+    IndexReader *qdbrIdx;
+
+    IndexReader *tdbrIdx;
 
     bool reversePrefilterResult;
 
+    size_t getQuerySize() const;
+    size_t getTargetSize() const;
+    int getQueryDbtype() const;
+    int getTargetDbtype() const;
+    size_t getQueryId(size_t dbKey) const;
+    size_t getTargetId(size_t dbKey) const;
+    char *getQueryData(size_t id, unsigned int threadIdx) const;
+    char *getTargetData(size_t id, unsigned int threadIdx) const;
+    unsigned int getQuerySeqLen(size_t id) const;
+    unsigned int getTargetSeqLen(size_t id) const;
+    unsigned int getQueryMaxSeqLen() const;
+    unsigned int getTargetMaxSeqLen() const;
+    size_t getTargetAminoAcidDbSize() const;
+    void preloadTargetData();
+
     static size_t estimateHDDMemoryConsumption(int dbSize, int maxSeqs);
 
-    void computeAlternativeAlignment(unsigned int queryDbKey, Sequence &dbSeq,
+    void computeAlternativeAlignment(size_t queryDbKey, Sequence &dbSeq,
                                      std::vector<Matcher::result_t> &vector, Matcher &matcher,
                                      float covThr, float evalThr, int swMode, int thread_idx);
 };

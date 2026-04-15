@@ -12,7 +12,7 @@ public:
                const std::string &alnResultsDB, const std::string &alnResultsDBIndex,
                const std::string &outDB, const std::string &outDBIndex,
                const std::string &weightFileName,
-               unsigned int maxIteration, int similarityScoreType, int threads, int compressed);
+               size_t maxIteration, int similarityScoreType, int threads, int compressed);
 
     void run(int mode);
 
@@ -21,13 +21,13 @@ public:
 
 private:
 
-    void writeData(DBWriter *dbw, const std::pair<unsigned int, unsigned int> * ret, size_t dbSize);
+    void writeData(DBWriter *dbw, const std::pair<size_t, size_t> * ret, size_t dbSize);
 
-    DBReader<unsigned int> *seqDbr;
-    DBReader<unsigned int> *alnDbr;
+    DBReader<size_t> *seqDbr;
+    DBReader<size_t> *alnDbr;
 
     //values for affinity clustering
-    unsigned int maxIteration;
+    size_t maxIteration;
     int similarityScoreType;
 
     int threads;

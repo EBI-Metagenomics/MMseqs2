@@ -29,7 +29,7 @@ private:
     int kmerSize;
 
     struct __attribute__((__packed__)) KmerEntryRelative {
-        unsigned int id;
+        size_t id;
         unsigned short kmerOffset;
         unsigned short pos;
         unsigned short seqLen;
@@ -39,10 +39,10 @@ private:
 public:
     struct KmerEntry {
         size_t kmer;
-        unsigned int id;
+        size_t id;
         unsigned short pos;
         unsigned short seqLen;
-        KmerEntry(size_t kmer, unsigned int id, unsigned short pos, unsigned short seqLen) :
+        KmerEntry(size_t kmer, size_t id, unsigned short pos, unsigned short seqLen) :
                 kmer(kmer), id(id), pos(pos), seqLen(seqLen) {}
 
         KmerEntry() {}
@@ -137,7 +137,7 @@ public:
         writingPosition = 0;
     }
 
-    void addElementSorted(const size_t kmer, unsigned int id, unsigned short pos, unsigned short seqLen, bool isReverse){
+    void addElementSorted(const size_t kmer, size_t id, unsigned short pos, unsigned short seqLen, bool isReverse){
         const size_t gridPosition = getGridPosition(kmer);
         size_t kmerStartRange = getKmerStartRange(kmer);
         prevKmerStartRange = kmerStartRange;

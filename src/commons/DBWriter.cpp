@@ -328,7 +328,7 @@ size_t DBWriter::writeAdd(const char* data, size_t dataSize, unsigned int thrIdx
     return totalWriten;
 }
 
-void DBWriter::writeEnd(unsigned int key, unsigned int thrIdx, bool addNullByte, bool addIndexEntry) {
+void DBWriter::writeEnd(size_t key, unsigned int thrIdx, bool addNullByte, bool addIndexEntry) {
     // close stream
     bool isCompressedDB = (mode & Parameters::WRITER_COMPRESSED_MODE) != 0;
     if(isCompressedDB) {
@@ -398,7 +398,7 @@ void DBWriter::writeEnd(unsigned int key, unsigned int thrIdx, bool addNullByte,
     }
 }
 
-void DBWriter::writeIndexEntry(unsigned int key, size_t offset, size_t length, unsigned int thrIdx){
+void DBWriter::writeIndexEntry(size_t key, size_t offset, size_t length, unsigned int thrIdx){
     char buffer[1024];
     size_t len = indexToBuffer(buffer, key, offset, length );
     size_t written = fwrite(buffer, sizeof(char), len, indexFiles[thrIdx]);
@@ -409,15 +409,15 @@ void DBWriter::writeIndexEntry(unsigned int key, size_t offset, size_t length, u
 }
 
 
-void DBWriter::writeData(const char *data, size_t dataSize, unsigned int key, unsigned int thrIdx, bool addNullByte, bool addIndexEntry) {
+void DBWriter::writeData(const char *data, size_t dataSize, size_t key, unsigned int thrIdx, bool addNullByte, bool addIndexEntry) {
     writeStart(thrIdx);
     writeAdd(data, dataSize, thrIdx);
     writeEnd(key, thrIdx, addNullByte, addIndexEntry);
 }
 
-size_t DBWriter::indexToBuffer(char *buff1, unsigned int key, size_t offsetStart, size_t len){
+size_t DBWriter::indexToBuffer(char *buff1, size_t key, size_t offsetStart, size_t len){
     char * basePos = buff1;
-    char * tmpBuff = Itoa::u32toa_sse2(static_cast<uint32_t>(key), buff1);
+    char * tmpBuff = Itoa::u64toa_sse2(static_cast<uint64_t>(key), buff1);
     *(tmpBuff-1) = '\t';
     tmpBuff = Itoa::u64toa_sse2(static_cast<uint64_t>(offsetStart), tmpBuff);
     *(tmpBuff-1) = '\t';
@@ -494,6 +494,20 @@ void DBWriter::writeIndexEntryToFile(FILE *outFile, char *buff1, DBReader<unsign
 }
 
 template <>
+void DBWriter::writeIndexEntryToFile(FILE *outFile, char *buff1, DBReader<size_t>::Index &index){
+    char * tmpBuff = Itoa::u64toa_sse2((uint64_t)index.id,buff1);
+    *(tmpBuff-1) = '\t';
+    size_t currOffset = index.offset;
+    tmpBuff = Itoa::u64toa_sse2(currOffset, tmpBuff);
+    *(tmpBuff-1) = '\t';
+    uint32_t sLen = index.length;
+    tmpBuff = Itoa::u32toa_sse2(sLen,tmpBuff);
+    *(tmpBuff-1) = '\n';
+    *(tmpBuff) = '\0';
+    fwrite(buff1, sizeof(char), (tmpBuff - buff1), outFile);
+}
+
+template <>
 void DBWriter::writeIndexEntryToFile(FILE *outFile, char *buff1, DBReader<std::string>::Index &index)
 {
     size_t keyLen = index.id.length();
@@ -513,6 +527,14 @@ void DBWriter::writeIndexEntryToFile(FILE *outFile, char *buff1, DBReader<std::s
 
 template <>
 void DBWriter::writeIndex(FILE *outFile, size_t indexSize, DBReader<unsigned int>::Index *index) {
+    char buff1[1024];
+    for (size_t id = 0; id < indexSize; id++) {
+        writeIndexEntryToFile(outFile, buff1, index[id]);
+    }
+}
+
+template <>
+void DBWriter::writeIndex(FILE *outFile, size_t indexSize, DBReader<size_t>::Index *index) {
     char buff1[1024];
     for (size_t id = 0; id < indexSize; id++) {
         writeIndexEntryToFile(outFile, buff1, index[id]);
@@ -630,10 +652,10 @@ void DBWriter::mergeIndex(const char** indexFilenames, unsigned int fileCount, c
     }
     size_t globalOffset = dataSizes[0];
     for (unsigned int fileIdx = 1; fileIdx < fileCount; fileIdx++) {
-        DBReader<unsigned int> reader(indexFilenames[fileIdx], indexFilenames[fileIdx], 1, DBReader<unsigned int>::USE_INDEX);
-        reader.open(DBReader<unsigned int>::HARDNOSORT);
+        DBReader<size_t> reader(indexFilenames[fileIdx], indexFilenames[fileIdx], 1, DBReader<size_t>::USE_INDEX);
+        reader.open(DBReader<size_t>::HARDNOSORT);
         if (reader.getSize() > 0) {
-            DBReader<unsigned int>::Index * index = reader.getIndex();
+            DBReader<size_t>::Index * index = reader.getIndex();
             for (size_t i = 0; i < reader.getSize(); i++) {
                 size_t currOffset = index[i].offset;
                 index[i].offset = globalOffset + currOffset;
@@ -654,9 +676,9 @@ void DBWriter::mergeIndex(const char** indexFilenames, unsigned int fileCount, c
 void DBWriter::sortIndex(const char *inFileNameIndex, const char *outFileNameIndex, const bool lexicographicOrder){
     if (lexicographicOrder == false) {
         // sort the index
-        DBReader<unsigned int> indexReader(inFileNameIndex, inFileNameIndex, 1, DBReader<unsigned int>::USE_INDEX);
-        indexReader.open(DBReader<unsigned int>::NOSORT);
-        DBReader<unsigned int>::Index *index = indexReader.getIndex();
+        DBReader<size_t> indexReader(inFileNameIndex, inFileNameIndex, 1, DBReader<size_t>::USE_INDEX);
+        indexReader.open(DBReader<size_t>::NOSORT);
+        DBReader<size_t>::Index *index = indexReader.getIndex();
         FILE *index_file  = FileUtil::openAndDelete(outFileNameIndex, "w");
         writeIndex(index_file, indexReader.getSize(), index);
         if (fclose(index_file) != 0) {
@@ -688,15 +710,15 @@ void DBWriter::writeThreadBuffer(unsigned int idx, size_t dataSize) {
 }
 
 void DBWriter::createRenumberedDB(const std::string& dataFile, const std::string& indexFile, const std::string& origData, const std::string& origIndex, int sortMode) {
-    DBReader<unsigned int>* lookupReader = NULL;
+    DBReader<size_t>* lookupReader = NULL;
     FILE *sLookup = NULL;
     if (origData.empty() == false && origIndex.empty() == false) {
-        lookupReader = new DBReader<unsigned int>(origData.c_str(), origIndex.c_str(), 1, DBReader<unsigned int>::USE_LOOKUP);
-        lookupReader->open(DBReader<unsigned int>::NOSORT);
+        lookupReader = new DBReader<size_t>(origData.c_str(), origIndex.c_str(), 1, DBReader<size_t>::USE_LOOKUP);
+        lookupReader->open(DBReader<size_t>::NOSORT);
         sLookup = FileUtil::openAndDelete((dataFile + ".lookup").c_str(), "w");
     }
 
-    DBReader<unsigned int> reader(dataFile.c_str(), indexFile.c_str(), 1, DBReader<unsigned int>::USE_INDEX);
+    DBReader<size_t> reader(dataFile.c_str(), indexFile.c_str(), 1, DBReader<size_t>::USE_INDEX);
     reader.open(sortMode);
     std::string indexTmp = indexFile + "_tmp";
     FILE *sIndex = FileUtil::openAndDelete(indexTmp.c_str(), "w");
@@ -704,12 +726,12 @@ void DBWriter::createRenumberedDB(const std::string& dataFile, const std::string
     char buffer[1024];
     std::string strBuffer;
     strBuffer.reserve(1024);
-    DBReader<unsigned int>::LookupEntry* lookup = NULL;
+    DBReader<size_t>::LookupEntry* lookup = NULL;
     if (lookupReader != NULL) {
         lookup = lookupReader->getLookup();
     }
     for (size_t i = 0; i < reader.getSize(); i++) {
-        DBReader<unsigned int>::Index *idx = (reader.getIndex(i));
+        DBReader<size_t>::Index *idx = (reader.getIndex(i));
         size_t len = DBWriter::indexToBuffer(buffer, i, idx->offset, idx->length);
         int written = fwrite(buffer, sizeof(char), len, sIndex);
         if (written != (int) len) {
@@ -718,7 +740,7 @@ void DBWriter::createRenumberedDB(const std::string& dataFile, const std::string
         }
         if (lookupReader != NULL) {
             size_t lookupId = lookupReader->getLookupIdByKey(idx->id);
-            DBReader<unsigned int>::LookupEntry copy = lookup[lookupId];
+            DBReader<size_t>::LookupEntry copy = lookup[lookupId];
             copy.id = i;
             copy.entryName = SSTR(idx->id);
             lookupReader->lookupEntryToBuffer(strBuffer, copy);

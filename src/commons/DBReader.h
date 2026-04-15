@@ -504,8 +504,8 @@ private:
     LookupEntry * lookup;
     bool sortedByOffset;
 
-    unsigned int * id2local;
-    unsigned int * local2id;
+    size_t * id2local;
+    size_t * local2id;
 
     bool dataMapped;
     int accessType;

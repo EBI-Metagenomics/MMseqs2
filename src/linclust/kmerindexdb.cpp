@@ -23,8 +23,8 @@ int kmerindexdb(int argc, const char **argv, const Command &command) {
     setLinearFilterDefault(&par);
     par.parseParameters(argc, argv, command, true, 0, MMseqsParameter::COMMAND_CLUSTLINEAR);
 
-    DBReader<unsigned int> seqDbr(par.db1.c_str(), par.db1Index.c_str(), par.threads, DBReader<unsigned int>::USE_INDEX|DBReader<unsigned int>::USE_DATA);
-    seqDbr.open(DBReader<unsigned int>::NOSORT);
+    DBReader<size_t> seqDbr(par.db1.c_str(), par.db1Index.c_str(), par.threads, DBReader<size_t>::USE_INDEX|DBReader<size_t>::USE_DATA);
+    seqDbr.open(DBReader<size_t>::NOSORT);
     int querySeqType = seqDbr.getDbtype();
 
     setKmerLengthAndAlphabet(par, seqDbr.getAminoAcidDBSize(), querySeqType);
@@ -329,4 +329,3 @@ int kmerindexdb(int argc, const char **argv, const Command &command) {
 
     return EXIT_SUCCESS;
 }
-
