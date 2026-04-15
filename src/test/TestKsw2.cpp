@@ -331,7 +331,7 @@ int main (int, const char**) {
 //    std::string target =     "AAAAATCCGGAACAGTTTCAATCCCACTGATCGATGCTCTCTACACCATGCAAAAAA";
 //    short diagonal = 15-14;
 
-    NucleotideMatrix subMat("blosum62.out", 2.0, -0.0f);
+    NucleotideMatrix subMat("../../../../data/nucleotide.out", 2.0, -0.0f);
     BandedNucleotideAligner aligner((BaseMatrix*)&subMat, 10000,  5, 1, 40);
     EvalueComputation evalueComputation(100000, &subMat, 7, 1);
     
